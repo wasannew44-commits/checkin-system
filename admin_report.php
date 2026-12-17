@@ -1,772 +1,2251 @@
 <?php
-session_start();
 
-if(!isset($_SESSION["employee_id"]) || $_SESSION["role"]!=="admin"){
- header("Location:index.php");
- exit;
+session_start();
+date_default_timezone_set("Asia/Bangkok");
+
+require_once __DIR__ . "/firebase.php";
+
+header("Cache-Control: no-store");
+
+if (
+    empty($_SESSION["employee_id"]) ||
+    ($_SESSION["role"] ?? "") !== "admin"
+) {
+    header("Location: index.php");
+    exit;
 }
+
+$adminId = (string) $_SESSION["employee_id"];
+$adminName = $_SESSION["fullname"] ?? "";
+
+// เปิดใช้งานหลังจากปิด Firebase Public Rules แล้ว
+$deductionsEnabled =
+    getenv("ENABLE_PAYROLL_DEDUCTIONS") === "1";
+
+if (empty($_SESSION["admin_report_csrf"])) {
+
+    $_SESSION["admin_report_csrf"] =
+        bin2hex(random_bytes(32));
+
+}
+
+function e($value) {
+
+    return htmlspecialchars(
+        (string) $value,
+        ENT_QUOTES,
+        "UTF-8"
+    );
+
+}
+
+function money($value) {
+
+    return number_format((float) $value, 2);
+
+}
+
+function validDate($value) {
+
+    if (!is_string($value)) {
+        return false;
+    }
+
+    $date = DateTimeImmutable::createFromFormat(
+        "!Y-m-d",
+        $value
+    );
+
+    return $date &&
+        $date->format("Y-m-d") === $value;
+
+}
+
+function thaiDate($value) {
+
+    $time = strtotime($value);
+
+    return date("d/m/", $time) .
+        ((int) date("Y", $time) + 543);
+
+}
+
+function timeToSeconds($time) {
+
+    $parts = array_map(
+        "intval",
+        explode(":", $time)
+    );
+
+    return
+        ($parts[0] ?? 0) * 3600 +
+        ($parts[1] ?? 0) * 60 +
+        ($parts[2] ?? 0);
+
+}
+
+function duration($seconds) {
+
+    $seconds = abs((int) $seconds);
+
+    return intdiv($seconds, 60) .
+        " นาที " . ($seconds % 60) .
+        " วินาที";
+
+}
+
+function amountToSatang($amount) {
+
+    if (
+        !is_string($amount) ||
+        !preg_match(
+            '/^\d{1,7}(\.\d{1,2})?$/',
+            $amount
+        )
+    ) {
+
+        throw new InvalidArgumentException(
+            "จำนวนเงินไม่ถูกต้อง"
+        );
+
+    }
+
+    $parts = explode(".", $amount);
+
+    $satang =
+
+        ((int) $parts[0] * 100) +
+
+        (int) str_pad(
+            $parts[1] ?? "",
+            2,
+            "0",
+            STR_PAD_RIGHT
+        );
+
+    if ($satang <= 0) {
+
+        throw new InvalidArgumentException(
+            "จำนวนเงินต้องมากกว่า 0 บาท"
+        );
+
+    }
+
+    return $satang;
+
+}
+
+
+// ========================================
+// ตัวกรอง
+// ========================================
+
+$today = date("Y-m-d");
+
+$month = $_GET["month"] ?? date("Y-m");
+
+if (
+    !is_string($month) ||
+    !preg_match(
+        '/^\d{4}-(0[1-9]|1[0-2])$/',
+        $month
+    )
+) {
+
+    $month = date("Y-m");
+
+}
+
+$startDate = $month . "-01";
+
+$endDate = min(
+
+    date("Y-m-t", strtotime($startDate)),
+
+    $today
+
+);
+
+$selectedId = (string) ($_GET["employee"] ?? "");
+
+$error = "";
+$warning = "";
+$salaryError = "";
+
+$success = $_SESSION["admin_report_flash"] ?? "";
+
+unset($_SESSION["admin_report_flash"]);
+
+$startInput = $_GET["start"] ?? "";
+$endInput = $_GET["end"] ?? "";
+
+if ($startInput !== "" || $endInput !== "") {
+
+    if (
+        validDate($startInput) &&
+        validDate($endInput) &&
+        $startInput <= $endInput &&
+        $endInput <= $today
+    ) {
+
+        $startDate = $startInput;
+        $endDate = $endInput;
+
+    } else {
+
+        $error = "กรุณาระบุช่วงวันที่ให้ถูกต้อง";
+
+    }
+
+}
+
+if ($startDate > $endDate) {
+
+    $error = "ไม่สามารถเลือกรายงานในอนาคตได้";
+
+}
+
+
+// ========================================
+// ตัวแปรข้อมูล
+// ========================================
+
+$employees = [];
+$checkins = [];
+$commissions = [];
+$deductions = [];
+
+$attendanceByDay = [];
+
+$attendanceRows = [];
+$commissionRows = [];
+$deductionRows = [];
+
+$workDays = 0;
+$offDays = 0;
+
+$earlyCount = 0;
+$lateCount = 0;
+
+$totalEarly = 0;
+$totalLate = 0;
+
+$allowedOffDays = 0;
+$deductibleOffDays = 0;
+$extraWorkDays = 0;
+
+$baseSalary = 0;
+$salaryPay = 0;
+$extraPay = 0;
+$salaryDeduction = 0;
+
+$commissionTotal = 0;
+$deductionTotal = 0;
+
+$selectedEmployee = null;
+
+
+// ========================================
+// โหลดข้อมูล
+// ========================================
+
+try {
+
+    $employees = firebaseGet("employees") ?? [];
+
+    // ตรวจสอบสิทธิ์แอดมินจากฐานข้อมูลอีกครั้ง
+
+    if (
+        !isset($employees[$adminId]) ||
+        ($employees[$adminId]["role"] ?? "") !== "admin"
+    ) {
+
+        http_response_code(403);
+
+        exit("ไม่มีสิทธิ์เข้าถึง");
+
+    }
+
+    $adminName =
+        $employees[$adminId]["fullname"] ?? $adminName;
+
+    $checkins = firebaseGet("checkins") ?? [];
+
+    $commissions = firebaseGet("commissions") ?? [];
+
+    if ($deductionsEnabled) {
+
+        $deductions = firebaseGet("deductions") ?? [];
+
+    }
+
+
+    // ====================================
+    // บันทึกข้อมูลจากแอดมิน
+    // ====================================
+
+    if ($_SERVER["REQUEST_METHOD"] === "POST") {
+
+        $csrf = $_POST["csrf_token"] ?? "";
+
+        if (
+            !is_string($csrf) ||
+            !hash_equals(
+                $_SESSION["admin_report_csrf"],
+                $csrf
+            )
+        ) {
+
+            throw new InvalidArgumentException(
+                "กรุณารีเฟรชหน้าแล้วลองใหม่"
+            );
+
+        }
+
+        $action = $_POST["action"] ?? "";
+
+
+        // ================================
+        // บันทึกค่าคอมมิชชัน
+        // ================================
+
+        if ($action === "save_commission") {
+
+            $date = $_POST["commission_date"] ?? "";
+
+            $cupsInput = $_POST["cups"] ?? "";
+
+            $ids = $_POST["employees"] ?? [];
+
+            if (
+
+                !validDate($date) ||
+
+                $date > $today ||
+
+                !is_string($cupsInput) ||
+
+                !preg_match('/^[1-9]\d{0,5}$/', $cupsInput) ||
+
+                !is_array($ids)
+
+            ) {
+
+                throw new InvalidArgumentException(
+                    "กรุณากรอกข้อมูลค่าคอมให้ถูกต้อง"
+                );
+
+            }
+
+            $cups = (int) $cupsInput;
+
+            foreach ($ids as $id) {
+
+                if (!is_string($id)) {
+
+                    throw new InvalidArgumentException(
+                        "รหัสพนักงานไม่ถูกต้อง"
+                    );
+
+                }
+
+            }
+
+            $ids = array_values(
+                array_unique($ids)
+            );
+
+            if (count($ids) === 0) {
+
+                throw new InvalidArgumentException(
+                    "กรุณาเลือกพนักงาน"
+                );
+
+            }
+
+            foreach ($ids as $id) {
+
+                if (!isset($employees[$id])) {
+
+                    throw new InvalidArgumentException(
+                        "ไม่พบข้อมูลพนักงาน"
+                    );
+
+                }
+
+            }
+
+            // ค่าคอม 2 บาทต่อแก้ว
+
+            $totalSatang = $cups * 200;
+
+            $count = count($ids);
+
+            $shareSatang = intdiv(
+                $totalSatang,
+                $count
+            );
+
+            $remainder = $totalSatang % $count;
+
+            $shares = [];
+
+            $employeeMap = [];
+
+            // แบ่งเศษสตางค์ให้ยอดรวมตรงกัน
+
+            sort($ids, SORT_STRING);
+
+            foreach ($ids as $index => $id) {
+
+                $amount =
+
+                    $shareSatang +
+
+                    ($index < $remainder ? 1 : 0);
+
+                $shares[$id] = $amount / 100;
+
+                $employeeMap[$id] = true;
+
+            }
+
+            firebasePush("commissions", [
+
+                "date" => $date,
+
+                "cups" => $cups,
+
+                "total_commission" =>
+                    $totalSatang / 100,
+
+                "employees" => $employeeMap,
+
+                "shares" => $shares,
+
+                "commission_per_cup" => 2,
+
+                "created_by" => $adminId,
+
+                "created_at" => (int) round(
+                    microtime(true) * 1000
+                )
+
+            ]);
+
+            $_SESSION["admin_report_flash"] =
+                "บันทึกค่าคอมมิชชันสำเร็จ";
+
+        }
+
+
+        // ================================
+        // เพิ่มรายการหักเงิน
+        // ================================
+
+        elseif ($action === "add_deduction") {
+
+            if (!$deductionsEnabled) {
+
+                throw new InvalidArgumentException(
+                    "ระบบหักเงินยังไม่เปิดใช้งาน"
+                );
+
+            }
+
+            $id = (string) ($_POST["deduction_employee"] ?? "");
+
+            $date = $_POST["deduction_date"] ?? "";
+
+            $amount = $_POST["amount"] ?? "";
+
+            $reason = trim($_POST["reason"] ?? "");
+
+            if (
+
+                !isset($employees[$id]) ||
+
+                !validDate($date) ||
+
+                $date > $today ||
+
+                $reason === "" ||
+
+                strlen($reason) > 1500
+
+            ) {
+
+                throw new InvalidArgumentException(
+                    "กรุณากรอกข้อมูลรายการหักให้ครบ"
+                );
+
+            }
+
+            $amountSatang = amountToSatang($amount);
+
+            firebasePush("deductions", [
+
+                "employee_id" => $id,
+
+                "employee_name" =>
+                    $employees[$id]["fullname"] ?? "",
+
+                "date" => $date,
+
+                "amount_satang" => $amountSatang,
+
+                "reason" => $reason,
+
+                "status" => "pending",
+
+                "created_by" => $adminId,
+
+                "created_at" => (int) round(
+                    microtime(true) * 1000
+                )
+
+            ]);
+
+            $_SESSION["admin_report_flash"] =
+                "เพิ่มรายการหักสำเร็จ รอการยืนยัน";
+
+        }
+
+
+        // ================================
+        // ยืนยันหรือยกเลิกรายการหัก
+        // ================================
+
+        elseif (
+
+            $action === "approve_deduction" ||
+
+            $action === "cancel_deduction"
+
+        ) {
+
+            if (!$deductionsEnabled) {
+
+                throw new InvalidArgumentException(
+                    "ระบบหักเงินยังไม่เปิดใช้งาน"
+                );
+
+            }
+
+            $recordId =
+                (string) ($_POST["record_id"] ?? "");
+
+            if (!isset($deductions[$recordId])) {
+
+                throw new InvalidArgumentException(
+                    "ไม่พบรายการหัก"
+                );
+
+            }
+
+            $record = firebaseGet(
+                "deductions/" . $recordId
+            );
+
+            if (!is_array($record)) {
+
+                throw new InvalidArgumentException(
+                    "ไม่พบข้อมูลรายการ"
+                );
+
+            }
+
+            $status = $record["status"] ?? "";
+
+            if ($action === "approve_deduction") {
+
+                if (
+                    $status !== "pending" ||
+                    ($_POST["confirm_review"] ?? "") !== "1"
+                ) {
+
+                    throw new InvalidArgumentException(
+                        "กรุณาตรวจสอบรายการก่อนยืนยัน"
+                    );
+
+                }
+
+                $newStatus = "approved";
+
+            } else {
+
+                if (
+                    !in_array(
+                        $status,
+                        ["pending", "approved"],
+                        true
+                    )
+                ) {
+
+                    throw new InvalidArgumentException(
+                        "ไม่สามารถยกเลิกรายการนี้ได้"
+                    );
+
+                }
+
+                $newStatus = "cancelled";
+
+            }
+
+            firebaseUpdate(
+
+                "deductions/" . $recordId,
+
+                [
+
+                    "status" => $newStatus,
+
+                    "updated_by" => $adminId,
+
+                    "updated_at" => (int) round(
+                        microtime(true) * 1000
+                    )
+
+                ]
+
+            );
+
+            $_SESSION["admin_report_flash"] =
+
+                $newStatus === "approved"
+
+                ? "ยืนยันรายการหักสำเร็จ"
+
+                : "ยกเลิกรายการสำเร็จ";
+
+        } else {
+
+            throw new InvalidArgumentException(
+                "ไม่พบคำสั่งที่ต้องการ"
+            );
+
+        }
+
+        // เปลี่ยน Token หลังบันทึกสำเร็จ
+
+        $_SESSION["admin_report_csrf"] =
+            bin2hex(random_bytes(32));
+
+        // ป้องกันการส่งซ้ำจากการรีเฟรช
+
+        header(
+
+            "Location: admin_report.php?" .
+
+            http_build_query([
+
+                "employee" => $selectedId,
+
+                "month" => $month,
+
+                "start" => $startDate,
+
+                "end" => $endDate
+
+            ])
+
+        );
+
+        exit;
+
+    }
+
+
+    // ====================================
+    // จัดทำรายชื่อพนักงานและชื่อซ้ำ
+    // ====================================
+
+    $nameMap = [];
+
+    foreach ($employees as $id => $employee) {
+
+        if (!is_array($employee)) {
+            continue;
+        }
+
+        $name = $employee["fullname"] ?? "";
+
+        $nameMap[$name][] = (string) $id;
+
+    }
+
+    $dailyRows = [];
+
+    foreach ($checkins as $item) {
+
+        if (
+
+            !is_array($item) ||
+
+            !is_numeric($item["timestamp"] ?? null)
+
+        ) {
+            continue;
+        }
+
+        $id = (string) ($item["employee_id"] ?? "");
+
+        if ($id === "") {
+
+            $name = $item["employee"] ?? "";
+
+            $matches = $nameMap[$name] ?? [];
+
+            if (count($matches) !== 1) {
+
+                continue;
+
+            }
+
+            $id = $matches[0];
+
+        }
+
+        if (!isset($employees[$id])) {
+            continue;
+        }
+
+        $timestamp = (int) floor(
+            $item["timestamp"] / 1000
+        );
+
+        $date = date("Y-m-d", $timestamp);
+
+        $attendanceByDay[$date][$id] = true;
+
+        if (
+
+            $id !== $selectedId ||
+
+            $date < $startDate ||
+
+            $date > $endDate
+
+        ) {
+            continue;
+        }
+
+        $time = $item["time"] ??
+            date("H:i:s", $timestamp);
+
+        if (
+
+            !is_string($time) ||
+
+            !preg_match(
+                '/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/',
+                $time
+            )
+
+        ) {
+
+            $time = date("H:i:s", $timestamp);
+
+        }
+
+        $diff =
+
+            timeToSeconds($time) -
+
+            timeToSeconds("08:00:00");
+
+        $row = [
+
+            "date" => $date,
+
+            "time" => $time,
+
+            "timestamp" => $timestamp,
+
+            "diff" => $diff
+
+        ];
+
+        if (
+
+            !isset($dailyRows[$date]) ||
+
+            $timestamp <
+                $dailyRows[$date]["timestamp"]
+
+        ) {
+
+            $dailyRows[$date] = $row;
+
+        }
+
+    }
+
+
+    // ====================================
+    // คำนวณรายได้พนักงานที่เลือก
+    // ====================================
+
+    if (
+
+        $error === "" &&
+
+        isset($employees[$selectedId])
+
+    ) {
+
+        $selectedEmployee =
+            $employees[$selectedId];
+
+        ksort($dailyRows);
+
+        $attendanceRows =
+            array_values($dailyRows);
+
+        $workDays = count($attendanceRows);
+
+        foreach ($attendanceRows as $row) {
+
+            if ($row["diff"] > 0) {
+
+                $lateCount++;
+
+                $totalLate += $row["diff"];
+
+            } elseif ($row["diff"] < 0) {
+
+                $earlyCount++;
+
+                $totalEarly += abs($row["diff"]);
+
+            }
+
+        }
+
+        $start = new DateTimeImmutable($startDate);
+
+        $end = new DateTimeImmutable($endDate);
+
+        $totalDays = $start->diff($end)->days + 1;
+
+        $offDays = max(
+
+            0,
+
+            $totalDays - $workDays
+
+        );
+
+        $employeeType =
+            $selectedEmployee["employee_type"]
+            ?? "fulltime";
+
+        if ($employeeType === "parttime") {
+
+            $dailyWage =
+                $selectedEmployee["daily_wage"] ?? null;
+
+            if (
+                !is_numeric($dailyWage) ||
+                $dailyWage < 0
+            ) {
+
+                $salaryError =
+                    "ยังไม่ได้กำหนดค่าแรงรายวัน";
+
+            } else {
+
+                $baseSalary =
+                    $workDays * (float) $dailyWage;
+
+                $salaryPay = $baseSalary;
+
+            }
+
+        } else {
+
+            $monthlySalary =
+                $selectedEmployee["salary"] ?? null;
+
+            if (
+                !is_numeric($monthlySalary) ||
+                $monthlySalary < 0
+            ) {
+
+                $salaryError =
+                    "ยังไม่ได้กำหนดเงินเดือน";
+
+            } else {
+
+                $perDay = (float) $monthlySalary / 30;
+
+                $allowedOffDays = (int) floor(
+
+                    $totalDays / 7
+
+                );
+
+                $deductibleOffDays = max(
+
+                    0,
+
+                    $offDays - $allowedOffDays
+
+                );
+
+                $extraWorkDays = max(
+
+                    0,
+
+                    $allowedOffDays - $offDays
+
+                );
+
+                $baseSalary =
+
+                    $perDay * $totalDays;
+
+                $salaryDeduction =
+
+                    $deductibleOffDays * $perDay;
+
+                $extraPay =
+
+                    $extraWorkDays * $perDay;
+
+                $salaryPay = max(
+
+                    0,
+
+                    $baseSalary -
+
+                    $salaryDeduction +
+
+                    $extraPay
+
+                );
+
+            }
+
+        }
+
+
+        // คำนวณค่าคอมมิชชัน
+
+        foreach ($commissions as $item) {
+
+            if (
+
+                !is_array($item) ||
+
+                !validDate($item["date"] ?? null) ||
+
+                $item["date"] < $startDate ||
+
+                $item["date"] > $endDate
+
+            ) {
+                continue;
+            }
+
+            $shares = $item["shares"] ?? [];
+
+            if (
+                !is_numeric($shares[$selectedId] ?? null)
+            ) {
+                continue;
+            }
+
+            $myShare =
+                (float) $shares[$selectedId];
+
+            $commissionTotal += $myShare;
+
+            $commissionRows[] = [
+
+                "date" => $item["date"],
+
+                "cups" => $item["cups"] ?? 0,
+
+                "total" =>
+                    $item["total_commission"] ?? 0,
+
+                "people" =>
+                    count($item["employees"] ?? []),
+
+                "share" => $myShare
+
+            ];
+
+        }
+
+
+        // คำนวณเฉพาะรายการหักที่ยืนยันแล้ว
+
+        if ($deductionsEnabled) {
+
+            foreach ($deductions as $id => $item) {
+
+                if (
+
+                    ($item["employee_id"] ?? "") !==
+                        $selectedId ||
+
+                    !validDate($item["date"] ?? null) ||
+
+                    $item["date"] < $startDate ||
+
+                    $item["date"] > $endDate
+
+                ) {
+                    continue;
+                }
+
+                $item["id"] = $id;
+
+                $deductionRows[] = $item;
+
+                if (
+                    ($item["status"] ?? "") === "approved"
+                ) {
+
+                    $deductionTotal +=
+
+                        (int) ($item["amount_satang"] ?? 0)
+
+                        / 100;
+
+                }
+
+            }
+
+        }
+
+    }
+
+} catch (InvalidArgumentException $ex) {
+
+    $error = $ex->getMessage();
+
+} catch (Throwable $ex) {
+
+    error_log($ex->getMessage());
+
+    $error = "ไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่";
+
+}
+
+$grossIncome =
+
+    $salaryPay +
+
+    $commissionTotal;
+
+$netIncome =
+
+    $grossIncome -
+
+    $deductionTotal;
+
+$statusLabels = [
+
+    "pending" => "รอยืนยัน",
+
+    "approved" => "ยืนยันแล้ว",
+
+    "cancelled" => "ยกเลิก"
+
+];
+
 ?>
+
 <!DOCTYPE html>
 <html lang="th">
+
 <head>
+
 <meta charset="utf-8">
-<title>รายงานเข้างาน</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+>
+
+<title>รายงานพนักงาน</title>
 
 <style>
+
+*{box-sizing:border-box}
+
 body{
-  font-family:system-ui;
-  padding:20px;
-  background:#f3f4f6;
-  color:#111827;
+    margin:0;
+    padding:20px;
+    font-family:system-ui,sans-serif;
+    background:#f1f5f9;
+    color:#0f172a;
 }
-h2,h3{
-  margin:0 0 12px;
+
+.container{
+    max-width:1200px;
+    margin:auto;
 }
+
 .card{
-  background:#fff;
-  border-radius:12px;
-  padding:16px;
-  margin-bottom:18px;
-  box-shadow:0 1px 3px rgba(0,0,0,.08);
+    background:white;
+    border-radius:16px;
+    padding:20px;
+    margin-bottom:16px;
 }
-.row{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
-  gap:10px;
-  margin-bottom:10px;
+
+h2,h3{
+    margin:0 0 16px;
 }
-input,select,button{
-  padding:10px;
-  border:1px solid #d1d5db;
-  border-radius:8px;
-  font:inherit;
-}
-button{
-  border:none;
-  cursor:pointer;
-}
-.btn{
-  background:#2563eb;
-  color:#fff;
-}
-.btn-green{
-  background:#16a34a;
-  color:#fff;
-}
-.btn-gray{
-  background:#6b7280;
-  color:#fff;
-}
-table{
-  width:100%;
-  background:#fff;
-  border-collapse:collapse;
-  margin-top:12px;
-}
-th,td{
-  padding:10px;
-  border:1px solid #e5e7eb;
-  text-align:center;
-  font-size:14px;
-}
-th{
-  background:#f9fafb;
-}
-.late{
-  background:#fecaca;
-}
-.early{
-  background:#bbf7d0;
-}
-.summary{
-  font-size:16px;
-  font-weight:bold;
-  margin:10px 0 0;
-}
-.muted{
-  color:#6b7280;
-  font-size:13px;
-}
-.flex{
-  display:flex;
-  gap:8px;
-  flex-wrap:wrap;
-}
-.checkbox-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
-  gap:8px;
-  margin-top:10px;
-}
-.checkbox-item{
-  background:#f9fafb;
-  border:1px solid #e5e7eb;
-  border-radius:8px;
-  padding:8px 10px;
-  text-align:left;
-}
-.checkbox-item input{
-  width:auto;
-  margin-right:6px;
-}
-.kpi{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
-  gap:10px;
-  margin-top:12px;
-}
-.kpi-box{
-  background:#f9fafb;
-  border:1px solid #e5e7eb;
-  border-radius:10px;
-  padding:12px;
-}
-.kpi-box .label{
-  font-size:13px;
-  color:#6b7280;
-}
-.kpi-box .value{
-  font-size:22px;
-  font-weight:700;
-  margin-top:4px;
-}
+
 a{
-  text-decoration:none;
-  color:#2563eb;
+    color:#2563eb;
+    text-decoration:none;
 }
+
+.row{
+    display:grid;
+    grid-template-columns:
+        repeat(auto-fit,minmax(160px,1fr));
+    gap:12px;
+}
+
+label{
+    font-size:13px;
+    color:#475569;
+}
+
+input,select,textarea{
+    width:100%;
+    padding:11px;
+    margin-top:5px;
+    border:1px solid #cbd5e1;
+    border-radius:8px;
+    background:#fff;
+    font:inherit;
+    min-width:0;
+}
+
+button,.btn{
+    display:inline-block;
+    padding:12px 16px;
+    border:0;
+    border-radius:8px;
+    background:#2563eb;
+    color:white;
+    font:inherit;
+    cursor:pointer;
+    margin-top:10px;
+}
+
+.green-btn{background:#16a34a}
+.gray-btn{background:#64748b}
+.red-btn{background:#dc2626}
+
+.kpi{
+    display:grid;
+    grid-template-columns:
+        repeat(auto-fit,minmax(150px,1fr));
+    gap:10px;
+    margin-top:16px;
+}
+
+.kpi-box{
+    padding:15px;
+    background:#f8fafc;
+    border:1px solid #e2e8f0;
+    border-radius:10px;
+}
+
+.kpi-label{
+    font-size:13px;
+    color:#64748b;
+}
+
+.kpi-value{
+    font-size:24px;
+    font-weight:bold;
+    margin-top:6px;
+}
+
+.net{
+    background:#1e40af;
+    color:white;
+}
+
+.net .kpi-label{color:#dbeafe}
+
+.green{color:#16a34a}
+.red{color:#dc2626}
+
+.checkbox-grid{
+    display:grid;
+    grid-template-columns:
+        repeat(auto-fit,minmax(160px,1fr));
+    gap:10px;
+    margin-top:15px;
+}
+
+.checkbox-item{
+    padding:10px;
+    border:1px solid #e2e8f0;
+    background:#f8fafc;
+    border-radius:8px;
+}
+
+input[type=checkbox]{
+    width:auto;
+    margin:4px;
+}
+
+.notice{
+    padding:12px;
+    margin-top:12px;
+    background:#f1f5f9;
+    border-radius:8px;
+    color:#475569;
+    font-size:13px;
+}
+
+.error{
+    background:#fee2e2;
+    color:#991b1b;
+}
+
+.success{
+    background:#dcfce7;
+    color:#166534;
+}
+
+.warning{
+    background:#fffbeb;
+    color:#92400e;
+}
+
+.table-wrap{
+    overflow-x:auto;
+}
+
+table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:14px;
+}
+
+th,td{
+    padding:12px 9px;
+    border-bottom:1px solid #e2e8f0;
+    text-align:center;
+}
+
+th{
+    background:#f8fafc;
+}
+
+.late{background:#fef2f2}
+.early{background:#f0fdf4}
+
 .small{
-  font-size:12px;
+    color:#64748b;
+    font-size:13px;
 }
-.commission-note{
-  margin-top:8px;
-  font-size:13px;
-  color:#2563eb;
-  font-weight:600;
+
+textarea{
+    resize:vertical;
+    min-height:85px;
 }
+
+.inline-form{
+    display:inline-block;
+}
+
 </style>
+
 </head>
+
 <body>
 
-<h2>📊 รายงานเวลาเข้างาน / ค่าแรง / ค่าคอม</h2>
-<p>ผู้ดูแลระบบ: <b><?= htmlspecialchars($_SESSION["fullname"]) ?></b></p>
-<p>
-  <a href="index.php">← กลับหน้าเช็คอิน</a> |
-  <a href="admin.php">👑 จัดการพนักงาน</a>
-</p>
+<div class="container">
 
-<div class="card">
-  <h3>ตัวกรองรายงาน</h3>
+    <h2>รายงานพนักงานและค่าแรง</h2>
 
-  <div class="row">
-    <select id="userSelect"></select>
-    <input type="month" id="monthSelect">
-    <input type="date" id="startDate">
-    <input type="date" id="endDate">
-  </div>
+    <p>
 
-  <div class="flex">
-    <button class="btn" id="applyMonthBtn">ใช้เดือนที่เลือก</button>
-    <button class="btn-gray" id="clearDateBtn">ล้างช่วงวันที่</button>
-  </div>
+        ผู้ดูแลระบบ: <?= e($adminName) ?>
 
-  <div id="summary" class="summary"></div>
+    </p>
 
-  <div class="kpi">
-    <div class="kpi-box">
-      <div class="label">จำนวนวันมาทำงาน</div>
-      <div class="value" id="workDaysBox">0</div>
+    <p>
+
+        <a href="index.php">
+
+            ← กลับหน้าหลัก
+
+        </a>
+
+        |
+
+        <a href="admin.php">
+
+            จัดการพนักงาน
+
+        </a>
+
+    </p>
+
+
+    <?php if ($error !== ""): ?>
+
+        <div class="notice error">
+
+            <?= e($error) ?>
+
+        </div>
+
+    <?php endif; ?>
+
+    <?php if ($success !== ""): ?>
+
+        <div class="notice success">
+
+            <?= e($success) ?>
+
+        </div>
+
+    <?php endif; ?>
+
+
+    <!-- ตัวกรองรายงาน -->
+
+    <div class="card">
+
+        <h3>ตัวกรองรายงาน</h3>
+
+        <form method="get">
+
+            <div class="row">
+
+                <label>
+
+                    พนักงาน
+
+                    <select name="employee">
+
+                        <option value="">
+
+                            -- เลือกพนักงาน --
+
+                        </option>
+
+                        <?php foreach ($employees as $id => $employee): ?>
+
+                            <option
+                                value="<?= e($id) ?>"
+                                <?= (string) $id === $selectedId
+                                    ? "selected" : "" ?>
+                            >
+
+                                <?= e($employee["fullname"] ?? $id) ?>
+
+                            </option>
+
+                        <?php endforeach; ?>
+
+                    </select>
+
+                </label>
+
+                <label>
+
+                    เดือน
+
+                    <input
+                        type="month"
+                        name="month"
+                        id="monthSelect"
+                        value="<?= e($month) ?>"
+                        max="<?= date("Y-m") ?>"
+                    >
+
+                </label>
+
+                <label>
+
+                    วันที่เริ่มต้น
+
+                    <input
+                        type="date"
+                        name="start"
+                        id="startDate"
+                        value="<?= e($startDate) ?>"
+                        max="<?= e($today) ?>"
+                    >
+
+                </label>
+
+                <label>
+
+                    วันที่สิ้นสุด
+
+                    <input
+                        type="date"
+                        name="end"
+                        id="endDate"
+                        value="<?= e($endDate) ?>"
+                        max="<?= e($today) ?>"
+                    >
+
+                </label>
+
+            </div>
+
+            <button type="submit">
+
+                แสดงรายงาน
+
+            </button>
+
+        </form>
+
+        <?php if ($selectedEmployee && $error === ""): ?>
+
+            <div class="kpi">
+
+                <div class="kpi-box">
+
+                    <div class="kpi-label">วันทำงาน</div>
+
+                    <div class="kpi-value">
+
+                        <?= $workDays ?>
+
+                    </div>
+
+                </div>
+
+                <div class="kpi-box">
+
+                    <div class="kpi-label">วันที่ไม่ได้ลงเวลา</div>
+
+                    <div class="kpi-value">
+
+                        <?= $offDays ?>
+
+                    </div>
+
+                </div>
+
+                <div class="kpi-box">
+
+                    <div class="kpi-label">ค่าจ้าง</div>
+
+                    <div class="kpi-value">
+
+                        <?= $salaryError === ""
+                            ? money($salaryPay) : "—" ?>
+
+                    </div>
+
+                </div>
+
+                <div class="kpi-box">
+
+                    <div class="kpi-label">ค่าคอมมิชชัน</div>
+
+                    <div class="kpi-value green">
+
+                        <?= money($commissionTotal) ?>
+
+                    </div>
+
+                </div>
+
+                <div class="kpi-box">
+
+                    <div class="kpi-label">รายการหักเพิ่มเติม</div>
+
+                    <div class="kpi-value red">
+
+                        <?= $deductionsEnabled
+                            ? money($deductionTotal) : "—" ?>
+
+                    </div>
+
+                </div>
+
+                <div class="kpi-box net">
+
+                    <div class="kpi-label">
+
+                        <?= $deductionsEnabled
+                            ? "รายได้สุทธิประมาณการ"
+                            : "รายได้รวมประมาณการ" ?>
+
+                    </div>
+
+                    <div class="kpi-value">
+
+                        <?= $salaryError === ""
+                            ? money($netIncome) : "—" ?>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <div class="notice">
+
+                มาเร็วสะสม:
+
+                <?= e(duration($totalEarly)) ?>
+
+                |
+
+                มาสายสะสม:
+
+                <?= e(duration($totalLate)) ?>
+
+                <br>
+
+                สิทธิ์หยุด: <?= $allowedOffDays ?> วัน
+
+                |
+
+                หยุดเกินสิทธิ์: <?= $deductibleOffDays ?> วัน
+
+                |
+
+                ทำงานเพิ่ม: <?= $extraWorkDays ?> วัน
+
+            </div>
+
+        <?php endif; ?>
+
+        <?php if ($salaryError !== ""): ?>
+
+            <div class="notice warning">
+
+                <?= e($salaryError) ?>
+
+            </div>
+
+        <?php endif; ?>
+
     </div>
-    <div class="kpi-box">
-      <div class="label">จำนวนวันหยุด</div>
-      <div class="value" id="offDaysBox">0</div>
-    </div>
-    <div class="kpi-box">
-      <div class="label">ค่าแรง/เงินเดือนหลังหัก</div>
-      <div class="value" id="salaryBox">0</div>
-    </div>
-    <div class="kpi-box">
-      <div class="label">ค่าคอมรวม</div>
-      <div class="value" id="commissionBox">0</div>
-    </div>
-    <div class="kpi-box">
-      <div class="label">รายได้รวม</div>
-      <div class="value" id="finalBox">0</div>
-    </div>
-  </div>
 
-  <p class="muted">
-    หมายเหตุ: พนักงานประจำหยุดได้ 1 วัน/สัปดาห์ ระบบนี้จะคิดสิทธิหยุดตามช่วงวันที่ที่เลือก
-  </p>
+
+    <!-- เพิ่มค่าคอมรายวัน -->
+
+    <div class="card">
+
+        <h3>เพิ่มค่าคอมมิชชันรายวัน</h3>
+
+        <form method="post">
+
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= e($_SESSION["admin_report_csrf"]) ?>"
+            >
+
+            <input
+                type="hidden"
+                name="action"
+                value="save_commission"
+            >
+
+            <div class="row">
+
+                <label>
+
+                    วันที่
+
+                    <input
+                        type="date"
+                        name="commission_date"
+                        id="commissionDate"
+                        value="<?= e($today) ?>"
+                        max="<?= e($today) ?>"
+                        required
+                    >
+
+                </label>
+
+                <label>
+
+                    จำนวนแก้วที่ขายได้
+
+                    <input
+                        type="number"
+                        name="cups"
+                        id="cupsSold"
+                        min="1"
+                        step="1"
+                        required
+                    >
+
+                </label>
+
+                <label>
+
+                    ค่าคอมรวม
+
+                    <input
+                        id="commissionPreview"
+                        value="0 บาท"
+                        readonly
+                    >
+
+                </label>
+
+            </div>
+
+            <button
+                type="button"
+                class="gray-btn"
+                id="autoSelect"
+            >
+
+                ดึงรายชื่อคนที่มาเข้างาน
+
+            </button>
+
+            <div class="checkbox-grid">
+
+                <?php foreach ($employees as $id => $employee): ?>
+
+                    <label class="checkbox-item">
+
+                        <input
+                            type="checkbox"
+                            name="employees[]"
+                            value="<?= e($id) ?>"
+                            class="commission-emp"
+                        >
+
+                        <?= e($employee["fullname"] ?? $id) ?>
+
+                    </label>
+
+                <?php endforeach; ?>
+
+            </div>
+
+            <div class="notice" id="sharePreview">
+
+                อัตราค่าคอม 2 บาทต่อแก้ว
+
+            </div>
+
+            <button type="submit" class="green-btn">
+
+                บันทึกค่าคอมมิชชัน
+
+            </button>
+
+        </form>
+
+    </div>
+
+
+    <!-- ระบบรายการหักเงิน -->
+
+    <div class="card">
+
+        <h3>รายการหักเงินรายบุคคล</h3>
+
+        <?php if (!$deductionsEnabled): ?>
+
+            <div class="notice warning">
+
+                ระบบรายการหักเงินเตรียมไว้แล้ว
+
+                รอเปิดใช้งานหลังจากปรับ Firebase Rules
+
+            </div>
+
+        <?php else: ?>
+
+            <form method="post">
+
+                <input
+                    type="hidden"
+                    name="action"
+                    value="add_deduction"
+                >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?= e($_SESSION["admin_report_csrf"]) ?>"
+                >
+
+                <div class="row">
+
+                    <label>
+
+                        พนักงาน
+
+                        <select name="deduction_employee" required>
+
+                            <option value="">
+
+                                -- เลือกพนักงาน --
+
+                            </option>
+
+                            <?php foreach ($employees as $id => $employee): ?>
+
+                                <option
+                                    value="<?= e($id) ?>"
+                                    <?= (string) $id === $selectedId
+                                        ? "selected" : "" ?>
+                                >
+
+                                    <?= e($employee["fullname"] ?? $id) ?>
+
+                                </option>
+
+                            <?php endforeach; ?>
+
+                        </select>
+
+                    </label>
+
+                    <label>
+
+                        วันที่รายการ
+
+                        <input
+                            type="date"
+                            name="deduction_date"
+                            value="<?= e($today) ?>"
+                            max="<?= e($today) ?>"
+                            required
+                        >
+
+                    </label>
+
+                    <label>
+
+                        จำนวนเงิน (บาท)
+
+                        <input
+                            type="number"
+                            name="amount"
+                            min="0.01"
+                            max="9999999.99"
+                            step="0.01"
+                            required
+                        >
+
+                    </label>
+
+                </div>
+
+                <label>
+
+                    รายละเอียดหรือเหตุผล
+
+                    <textarea
+                        name="reason"
+                        rows="3"
+                        maxlength="500"
+                        required
+                    ></textarea>
+
+                </label>
+
+                <button type="submit" class="red-btn">
+
+                    เพิ่มรายการหัก
+
+                </button>
+
+            </form>
+
+            <div class="table-wrap">
+
+                <table>
+
+                    <thead>
+
+                        <tr>
+
+                            <th>วันที่</th>
+
+                            <th>รายละเอียด</th>
+
+                            <th>จำนวนเงิน</th>
+
+                            <th>สถานะ</th>
+
+                            <th>จัดการ</th>
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                        <?php foreach ($deductionRows as $row): ?>
+
+                            <tr>
+
+                                <td>
+
+                                    <?= e(thaiDate($row["date"])) ?>
+
+                                </td>
+
+                                <td>
+
+                                    <?= e($row["reason"] ?? "") ?>
+
+                                </td>
+
+                                <td class="red">
+
+                                    <?= money(
+                                        ($row["amount_satang"] ?? 0) / 100
+                                    ) ?>
+
+                                </td>
+
+                                <td>
+
+                                    <?= e(
+                                        $statusLabels[$row["status"]]
+                                        ?? "-"
+                                    ) ?>
+
+                                </td>
+
+                                <td>
+
+                                    <?php if ($row["status"] === "pending"): ?>
+
+                                        <form method="post" class="inline-form">
+
+                                            <input
+                                                type="hidden"
+                                                name="csrf_token"
+                                                value="<?= e($_SESSION["admin_report_csrf"]) ?>"
+                                            >
+
+                                            <input
+                                                type="hidden"
+                                                name="record_id"
+                                                value="<?= e($row["id"]) ?>"
+                                            >
+
+                                            <input
+                                                type="hidden"
+                                                name="action"
+                                                value="approve_deduction"
+                                            >
+
+                                            <label>
+
+                                                <input
+                                                    type="checkbox"
+                                                    name="confirm_review"
+                                                    value="1"
+                                                    required
+                                                >
+
+                                                ตรวจสอบรายการแล้ว
+
+                                            </label>
+
+                                            <button
+                                                type="submit"
+                                                class="green-btn"
+                                            >
+
+                                                ยืนยัน
+
+                                            </button>
+
+                                        </form>
+
+                                    <?php endif; ?>
+
+                                    <?php if ($row["status"] !== "cancelled"): ?>
+
+                                        <form
+                                            method="post"
+                                            class="inline-form"
+                                            onsubmit="return confirm('ยืนยันการยกเลิกรายการ?')"
+                                        >
+
+                                            <input
+                                                type="hidden"
+                                                name="csrf_token"
+                                                value="<?= e($_SESSION["admin_report_csrf"]) ?>"
+                                            >
+
+                                            <input
+                                                type="hidden"
+                                                name="record_id"
+                                                value="<?= e($row["id"]) ?>"
+                                            >
+
+                                            <input
+                                                type="hidden"
+                                                name="action"
+                                                value="cancel_deduction"
+                                            >
+
+                                            <button
+                                                type="submit"
+                                                class="red-btn"
+                                            >
+
+                                                ยกเลิก
+
+                                            </button>
+
+                                        </form>
+
+                                    <?php endif; ?>
+
+                                </td>
+
+                            </tr>
+
+                        <?php endforeach; ?>
+
+                        <?php if (empty($deductionRows)): ?>
+
+                            <tr>
+
+                                <td colspan="5">
+
+                                    ไม่พบรายการหักในช่วงที่เลือก
+
+                                </td>
+
+                            </tr>
+
+                        <?php endif; ?>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        <?php endif; ?>
+
+    </div>
+
+
+    <!-- ตารางเข้างาน -->
+
+    <div class="card">
+
+        <h3>ตารางเข้างาน</h3>
+
+        <div class="table-wrap">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+
+                        <th>วันที่</th>
+
+                        <th>ชื่อ</th>
+
+                        <th>เวลา</th>
+
+                        <th>สถานะ</th>
+
+                        <th>ต่างจากเวลา</th>
+
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    <?php foreach ($attendanceRows as $row): ?>
+
+                        <tr class="<?= $row["diff"] > 0
+                            ? "late"
+                            : ($row["diff"] < 0 ? "early" : "") ?>">
+
+                            <td>
+
+                                <?= e(thaiDate($row["date"])) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= e($selectedEmployee["fullname"] ?? "") ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= e($row["time"]) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= $row["diff"] > 0
+
+                                    ? "มาสาย"
+
+                                    : ($row["diff"] < 0
+
+                                        ? "มาเร็ว"
+
+                                        : "ตรงเวลา") ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= e(duration($row["diff"])) ?>
+
+                            </td>
+
+                        </tr>
+
+                    <?php endforeach; ?>
+
+                    <?php if (empty($attendanceRows)): ?>
+
+                        <tr>
+
+                            <td colspan="5">
+
+                                ไม่พบข้อมูลการเข้างาน
+
+                            </td>
+
+                        </tr>
+
+                    <?php endif; ?>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
+
+    <!-- ตารางค่าคอมมิชชัน -->
+
+    <div class="card">
+
+        <h3>ตารางค่าคอมมิชชันของพนักงาน</h3>
+
+        <div class="table-wrap">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+
+                        <th>วันที่</th>
+
+                        <th>จำนวนแก้ว</th>
+
+                        <th>ค่าคอมรวม</th>
+
+                        <th>จำนวนคน</th>
+
+                        <th>ค่าคอมที่ได้รับ</th>
+
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    <?php foreach ($commissionRows as $row): ?>
+
+                        <tr>
+
+                            <td>
+
+                                <?= e(thaiDate($row["date"])) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= e($row["cups"]) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= money($row["total"]) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= e($row["people"]) ?>
+
+                            </td>
+
+                            <td class="green">
+
+                                <?= money($row["share"]) ?>
+
+                            </td>
+
+                        </tr>
+
+                    <?php endforeach; ?>
+
+                    <?php if (empty($commissionRows)): ?>
+
+                        <tr>
+
+                            <td colspan="5">
+
+                                ไม่พบข้อมูลค่าคอมมิชชัน
+
+                            </td>
+
+                        </tr>
+
+                    <?php endif; ?>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
 </div>
 
-<div class="card">
-  <h3>เพิ่มค่าคอมรายวัน</h3>
+<script>
 
-  <div class="row">
-    <input type="date" id="commissionDate">
-    <input type="number" id="cupsSold" placeholder="จำนวนแก้วที่ขายได้">
-    <input type="number" id="totalCommission" readonly placeholder="ค่าคอมรวมของวันนั้น (บาท)">
-  </div>
+const attendanceByDay = <?= json_encode(
 
-  <div id="commissionPreview" class="commission-note">เรทค่าคอม 2 บาท/แก้ว</div>
+    $attendanceByDay,
 
-  <div class="flex">
-    <button class="btn-gray" id="loadAttendanceBtn">ดึงคนที่มาเข้างานวันนี้อัตโนมัติ</button>
-  </div>
+    JSON_HEX_TAG |
+    JSON_HEX_AMP |
+    JSON_HEX_APOS |
+    JSON_HEX_QUOT
 
-  <div id="commissionEmployeeList" class="checkbox-grid"></div>
+) ?>;
 
-  <div class="flex" style="margin-top:12px;">
-    <button class="btn-green" id="saveCommissionBtn">บันทึกค่าคอม</button>
-  </div>
+const cupsSold =
+    document.getElementById("cupsSold");
 
-  <p class="muted">
-    ระบบจะหารค่าคอมเท่ากันตามจำนวนคนที่เลือกในวันนั้น
-  </p>
-</div>
+const commissionPreview =
+    document.getElementById("commissionPreview");
 
-<div class="card">
-  <h3>ตารางเข้างาน</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>วันที่</th>
-        <th>ชื่อ</th>
-        <th>เวลา</th>
-        <th>สถานะ</th>
-        <th>ต่างจากเวลา (นาที)</th>
-      </tr>
-    </thead>
-    <tbody id="reportBody"></tbody>
-  </table>
-</div>
+const sharePreview =
+    document.getElementById("sharePreview");
 
-<div class="card">
-  <h3>ตารางค่าคอมของพนักงานที่เลือก</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>วันที่</th>
-        <th>จำนวนแก้ว</th>
-        <th>ค่าคอมรวมทั้งวัน</th>
-        <th>จำนวนคนที่หาร</th>
-        <th>ค่าคอมที่ได้</th>
-      </tr>
-    </thead>
-    <tbody id="commissionBody"></tbody>
-  </table>
-</div>
+function updateCommission() {
 
-<script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getDatabase, ref, onValue, push } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+    const cups = Number(cupsSold.value || 0);
 
-const firebaseConfig = {
-  apiKey:"AIzaSyBr6DpIWx4lws1fHvTSoePy5fcthnybZD8",
-  authDomain:"checkin-system-5b6a4.firebaseapp.com",
-  databaseURL:"https://checkin-system-5b6a4-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId:"checkin-system-5b6a4",
-  storageBucket:"checkin-system-5b6a4.firebasestorage.app",
-  messagingSenderId:"45265472142",
-  appId:"1:45265472142:web:bc0e732b3968efa42dd7df"
-};
+    const total = cups * 2;
 
-const app = initializeApp(firebaseConfig);
-const db = getDatabase(app);
+    const count = document.querySelectorAll(
+        ".commission-emp:checked"
+    ).length;
 
-const WORK_TIME = "08:00:00";
-const COMMISSION_PER_CUP = 2;
+    commissionPreview.value =
 
-const userSelect = document.getElementById("userSelect");
-const monthSelect = document.getElementById("monthSelect");
-const startDate = document.getElementById("startDate");
-const endDate = document.getElementById("endDate");
+        total.toLocaleString("th-TH") +
 
-const body = document.getElementById("reportBody");
-const summary = document.getElementById("summary");
-const commissionBody = document.getElementById("commissionBody");
+        " บาท";
 
-const workDaysBox = document.getElementById("workDaysBox");
-const offDaysBox = document.getElementById("offDaysBox");
-const salaryBox = document.getElementById("salaryBox");
-const commissionBox = document.getElementById("commissionBox");
-const finalBox = document.getElementById("finalBox");
+    sharePreview.textContent =
 
-const commissionDate = document.getElementById("commissionDate");
-const cupsSold = document.getElementById("cupsSold");
-const totalCommission = document.getElementById("totalCommission");
-const commissionPreview = document.getElementById("commissionPreview");
-const commissionEmployeeList = document.getElementById("commissionEmployeeList");
-const loadAttendanceBtn = document.getElementById("loadAttendanceBtn");
-const saveCommissionBtn = document.getElementById("saveCommissionBtn");
-const applyMonthBtn = document.getElementById("applyMonthBtn");
-const clearDateBtn = document.getElementById("clearDateBtn");
+        count > 0
 
-let employees = {};
-let checkins = {};
-let commissions = {};
+        ? "ค่าคอมรวม " + total +
 
-function thaiMoney(num){
-  return Number(num || 0).toLocaleString("th-TH");
+          " บาท / " + count +
+
+          " คน ≈ " +
+
+          (total / count).toFixed(2) +
+
+          " บาทต่อคน"
+
+        : "อัตราค่าคอม 2 บาทต่อแก้ว";
+
 }
 
-function timeToMinutes(t){
-  const [h,m] = String(t || "00:00:00").split(":").map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
+cupsSold.addEventListener(
+    "input",
+    updateCommission
+);
 
-function formatDateInput(date){
-  const d = new Date(date);
-  const y = d.getFullYear();
-  const m = String(d.getMonth()+1).padStart(2,"0");
-  const day = String(d.getDate()).padStart(2,"0");
-  return `${y}-${m}-${day}`;
-}
+document.querySelectorAll(
+    ".commission-emp"
+).forEach(input => {
 
-function formatThaiDate(dateStr){
-  return new Date(dateStr + "T00:00:00").toLocaleDateString("th-TH");
-}
+    input.addEventListener(
+        "change",
+        updateCommission
+    );
 
-function normalizeDateOnly(value){
-  const d = new Date(value);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
+});
 
-function getCurrentRange(){
-  let start = null;
-  let end = null;
+document.getElementById("autoSelect")
+    .addEventListener("click", () => {
 
-  if(startDate.value && endDate.value){
-    start = new Date(startDate.value + "T00:00:00");
-    end = new Date(endDate.value + "T23:59:59");
-    return { start, end };
-  }
+        const date = document
+            .getElementById("commissionDate")
+            .value;
 
-  if(monthSelect.value){
-    const [y,m] = monthSelect.value.split("-").map(Number);
-    start = new Date(y, m - 1, 1, 0, 0, 0);
-    end = new Date(y, m, 0, 23, 59, 59);
-    return { start, end };
-  }
+        const present = attendanceByDay[date] || {};
 
-  return { start:null, end:null };
-}
+        document.querySelectorAll(
+            ".commission-emp"
+        ).forEach(input => {
 
-function isInRange(dateObj){
-  const { start, end } = getCurrentRange();
-  if(!start || !end) return false;
-  return dateObj >= start && dateObj <= end;
-}
+            input.checked = Boolean(
+                present[input.value]
+            );
 
-function getEmployeeIdByCheckin(checkin){
-  if(checkin.employee_id && employees[checkin.employee_id]){
-    return checkin.employee_id;
-  }
+        });
 
-  const found = Object.entries(employees).find(([id,emp]) => emp.fullname === checkin.employee);
-  return found ? found[0] : null;
-}
+        updateCommission();
 
-function getEmployeeName(empId){
-  return employees[empId]?.fullname || "-";
-}
-
-function buildEmployeeSelect(){
-  const currentValue = userSelect.value;
-  userSelect.innerHTML = `<option value="">-- เลือกพนักงาน --</option>`;
-  Object.entries(employees).forEach(([id, emp])=>{
-    userSelect.innerHTML += `<option value="${id}">${emp.fullname}</option>`;
-  });
-
-  if(currentValue && employees[currentValue]){
-    userSelect.value = currentValue;
-  }
-}
-
-function buildCommissionEmployeeChecklist(selectedIds=[]){
-  commissionEmployeeList.innerHTML = "";
-  Object.entries(employees).forEach(([id, emp])=>{
-    const checked = selectedIds.includes(id) ? "checked" : "";
-    commissionEmployeeList.innerHTML += `
-      <label class="checkbox-item">
-        <input type="checkbox" class="commission-emp" value="${id}" ${checked}>
-        ${emp.fullname}
-      </label>
-    `;
-  });
-}
-
-function getFilteredCheckinsByEmployee(empId){
-  const rows = [];
-
-  Object.values(checkins).forEach(c=>{
-    const checkDate = new Date(c.timestamp);
-    if(!isInRange(checkDate)) return;
-
-    const rowEmpId = getEmployeeIdByCheckin(c);
-    if(!rowEmpId || rowEmpId !== empId) return;
-
-    rows.push({
-      ...c,
-      employee_id: rowEmpId,
-      dateObj: checkDate
     });
-  });
 
-  rows.sort((a,b)=>a.dateObj - b.dateObj);
-  return rows;
-}
+document.getElementById("monthSelect")
+    .addEventListener("change", () => {
 
-function getUniqueWorkDates(filteredRows){
-  const set = new Set();
-  filteredRows.forEach(r=>{
-    set.add(formatDateInput(r.dateObj));
-  });
-  return Array.from(set).sort();
-}
+        document.getElementById("startDate")
+            .value = "";
 
-function diffDaysInclusive(start, end){
-  const s = normalizeDateOnly(start);
-  const e = normalizeDateOnly(end);
-  const diff = Math.round((e - s) / 86400000);
-  return diff + 1;
-}
+        document.getElementById("endDate")
+            .value = "";
 
-function calculateSalary(empId, workDateList){
-  const emp = employees[empId];
-  if(!emp) return { salaryPay:0, offDays:0, deductibleOffDays:0, weeksAllowed:0, extraWorkDays:0 };
-
-  const { start, end } = getCurrentRange();
-  if(!start || !end){
-    return { salaryPay:0, offDays:0, deductibleOffDays:0, weeksAllowed:0, extraWorkDays:0 };
-  }
-
-  const totalDaysInRange = diffDaysInclusive(start, end);
-  const workDays = workDateList.length;
-  const offDays = Math.max(0, totalDaysInRange - workDays);
-
-  if(emp.employee_type === "parttime"){
-    const daily = Number(emp.daily_wage || 0);
-    return {
-      salaryPay: workDays * daily,
-      offDays,
-      deductibleOffDays: 0,
-      weeksAllowed: 0,
-      extraWorkDays: 0
-    };
-  }
-
-  const monthlySalary = Number(emp.salary || 0);
-  const perDay = monthlySalary / 30;
-
-  // สิทธิ์หยุด 1 วันต่อสัปดาห์
-  const allowedOffDays = Math.floor(totalDaysInRange / 7);
-
-  // หยุดเกินสิทธิ์ = หัก
-  const deductibleOffDays = Math.max(0, offDays - allowedOffDays);
-
-  // ไม่ใช้สิทธิ์หยุด = ได้เพิ่ม
-  const extraWorkDays = Math.max(0, allowedOffDays - offDays);
-
-  const baseSalaryInRange = perDay * totalDaysInRange;
-  const deduction = deductibleOffDays * perDay;
-  const extraPay = extraWorkDays * perDay;
-
-  const salaryPay = Math.max(0, baseSalaryInRange - deduction + extraPay);
-
-  return {
-    salaryPay,
-    offDays,
-    deductibleOffDays,
-    weeksAllowed: allowedOffDays,
-    extraWorkDays
-  };
-}
-
- 
-
-function getCommissionRowsForEmployee(empId){
-  const rows = [];
-
-  Object.entries(commissions).forEach(([cid, item])=>{
-    if(!item?.date) return;
-
-    const d = new Date(item.date + "T12:00:00");
-    if(!isInRange(d)) return;
-
-    const shares = item.shares || {};
-    if(shares[empId] == null) return;
-
-    const selectedEmployees = item.employees ? Object.keys(item.employees).length : 0;
-
-    rows.push({
-      id: cid,
-      date: item.date,
-      cups: Number(item.cups || 0),
-      total_commission: Number(item.total_commission || 0),
-      people_count: selectedEmployees,
-      my_share: Number(shares[empId] || 0)
     });
-  });
 
-  rows.sort((a,b)=>a.date.localeCompare(b.date));
-  return rows;
-}
+updateCommission();
 
-function renderAttendanceTable(empId){
-  body.innerHTML = "";
-
-  const rows = getFilteredCheckinsByEmployee(empId);
-  const workMin = timeToMinutes(WORK_TIME);
-
-  let totalDiff = 0;
-
-  rows.forEach(c=>{
-    const checkMin = timeToMinutes(c.time);
-    const diff = checkMin - workMin;
-    totalDiff += diff;
-
-    const status = diff > 0 ? "มาสาย" : diff < 0 ? "มาเร็ว" : "ตรงเวลา";
-
-    const tr = document.createElement("tr");
-    tr.className = diff > 0 ? "late" : diff < 0 ? "early" : "";
-
-    tr.innerHTML = `
-      <td>${c.dateObj.toLocaleDateString("th-TH")}</td>
-      <td>${getEmployeeName(empId)}</td>
-      <td>${c.time || "-"}</td>
-      <td>${status}</td>
-      <td>${Math.abs(diff)}</td>
-    `;
-
-    body.appendChild(tr);
-  });
-
-  if(rows.length === 0){
-    body.innerHTML = `<tr><td colspan="5">ไม่พบข้อมูลในช่วงวันที่เลือก</td></tr>`;
-  }
-
-  if(totalDiff < 0){
-    summary.innerHTML = `✅ รวมมาเร็วก่อนเวลา ${Math.abs(totalDiff)} นาที`;
-    summary.style.color = "green";
-  }else if(totalDiff > 0){
-    summary.innerHTML = `⚠️ รวมมาสาย ${totalDiff} นาที`;
-    summary.style.color = "red";
-  }else{
-    summary.innerHTML = `ตรงเวลา`;
-    summary.style.color = "#111827";
-  }
-
-  return rows;
-}
-
-function renderCommissionTable(empId){
-  commissionBody.innerHTML = "";
-  const rows = getCommissionRowsForEmployee(empId);
-
-  let totalCommissionValue = 0;
-
-  rows.forEach(r=>{
-    totalCommissionValue += r.my_share;
-
-    commissionBody.innerHTML += `
-      <tr>
-        <td>${formatThaiDate(r.date)}</td>
-        <td>${thaiMoney(r.cups)}</td>
-        <td>${thaiMoney(r.total_commission)}</td>
-        <td>${thaiMoney(r.people_count)}</td>
-        <td>${thaiMoney(r.my_share)}</td>
-      </tr>
-    `;
-  });
-
-  if(rows.length === 0){
-    commissionBody.innerHTML = `<tr><td colspan="5">ไม่พบข้อมูลค่าคอมในช่วงวันที่เลือก</td></tr>`;
-  }
-
-  return totalCommissionValue;
-}
-
-function render(){
-  const empId = userSelect.value;
-
-  body.innerHTML = "";
-  commissionBody.innerHTML = "";
-  summary.innerHTML = "";
-  workDaysBox.textContent = "0";
-  offDaysBox.textContent = "0";
-  salaryBox.textContent = "0";
-  commissionBox.textContent = "0";
-  finalBox.textContent = "0";
-
-  if(!empId) return;
-
-  const rows = renderAttendanceTable(empId);
-  const workDateList = getUniqueWorkDates(rows);
-  const salaryData = calculateSalary(empId, workDateList);
-  const commissionTotal = renderCommissionTable(empId);
- const finalTotal = salaryData.salaryPay + commissionTotal;
-
-workDaysBox.textContent = thaiMoney(workDateList.length);
-offDaysBox.textContent = thaiMoney(salaryData.offDays);
-salaryBox.textContent = thaiMoney(salaryData.salaryPay);
-commissionBox.textContent = thaiMoney(commissionTotal);
-finalBox.textContent = thaiMoney(finalTotal);
-
-summary.innerHTML += `
-<br>
-📌 สิทธิ์หยุด: ${salaryData.weeksAllowed} วัน |
-❌ หยุดเกินสิทธิ์: ${salaryData.deductibleOffDays} วัน |
-💰 ทำงานวันหยุดเพิ่ม: ${salaryData.extraWorkDays} วัน
-`;
-}
-
-function updateCommissionByCups(){
-  const cups = Number(cupsSold.value || 0);
-  const total = cups * COMMISSION_PER_CUP;
-  totalCommission.value = total > 0 ? total : "";
-  commissionPreview.textContent = cups > 0
-    ? `${thaiMoney(cups)} แก้ว x ${thaiMoney(COMMISSION_PER_CUP)} บาท = ${thaiMoney(total)} บาท`
-    : `เรทค่าคอม ${thaiMoney(COMMISSION_PER_CUP)} บาท/แก้ว`;
-}
-
-function autoSelectAttendanceEmployees(){
-  const dateValue = commissionDate.value;
-  if(!dateValue){
-    alert("กรุณาเลือกวันที่ก่อน");
-    return;
-  }
-
-  const selectedIds = [];
-
-  Object.values(checkins).forEach(c=>{
-    const d = new Date(c.timestamp);
-    const day = formatDateInput(d);
-    if(day !== dateValue) return;
-
-    const empId = getEmployeeIdByCheckin(c);
-    if(empId && !selectedIds.includes(empId)){
-      selectedIds.push(empId);
-    }
-  });
-
-  buildCommissionEmployeeChecklist(selectedIds);
-
-  if(selectedIds.length === 0){
-    alert("วันนั้นยังไม่พบข้อมูลเข้างานอัตโนมัติ คุณสามารถติ๊กเลือกเองได้");
-  }
-}
-
-async function saveCommission(){
-  const date = commissionDate.value;
-  const cups = Number(cupsSold.value || 0);
-  const total = Number(totalCommission.value || 0);
-
-  const selectedNodes = [...document.querySelectorAll(".commission-emp:checked")];
-  const selectedIds = selectedNodes.map(el=>el.value);
-
-  if(!date){
-    alert("กรุณาเลือกวันที่");
-    return;
-  }
-
-  if(cups <= 0){
-    alert("กรุณาใส่จำนวนแก้ว");
-    return;
-  }
-
-  if(total <= 0){
-    alert("ไม่พบค่าคอมรวม");
-    return;
-  }
-
-  if(selectedIds.length === 0){
-    alert("กรุณาเลือกพนักงานที่ได้ค่าคอม");
-    return;
-  }
-
-  const perPerson = total / selectedIds.length;
-  const employeeMap = {};
-  const shares = {};
-
-  selectedIds.forEach(id=>{
-    employeeMap[id] = true;
-    shares[id] = Number(perPerson.toFixed(2));
-  });
-
-  await push(ref(db, "commissions"), {
-    date,
-    cups,
-    total_commission: total,
-    employees: employeeMap,
-    shares,
-    commission_per_cup: COMMISSION_PER_CUP
-  });
-
-  alert("บันทึกค่าคอมเรียบร้อย");
-  cupsSold.value = "";
-  totalCommission.value = "";
-  updateCommissionByCups();
-  buildCommissionEmployeeChecklist([]);
-  render();
-}
-
-function applyMonthToDateRange(){
-  if(!monthSelect.value){
-    alert("กรุณาเลือกเดือน");
-    return;
-  }
-
-  const [y,m] = monthSelect.value.split("-").map(Number);
-  const start = new Date(y, m - 1, 1);
-  const end = new Date(y, m, 0);
-
-  startDate.value = formatDateInput(start);
-  endDate.value = formatDateInput(end);
-
-  render();
-}
-
-function clearDateRange(){
-  startDate.value = "";
-  endDate.value = "";
-  render();
-}
-
-onValue(ref(db,"employees"), snap=>{
-  employees = snap.val() || {};
-  buildEmployeeSelect();
-  buildCommissionEmployeeChecklist([]);
-  render();
-});
-
-onValue(ref(db,"checkins"), snap=>{
-  checkins = snap.val() || {};
-  render();
-});
-
-onValue(ref(db,"commissions"), snap=>{
-  commissions = snap.val() || {};
-  render();
-});
-
-userSelect.onchange = render;
-monthSelect.onchange = render;
-startDate.onchange = render;
-endDate.onchange = render;
-
-cupsSold.addEventListener("input", updateCommissionByCups);
-
-loadAttendanceBtn.onclick = autoSelectAttendanceEmployees;
-saveCommissionBtn.onclick = saveCommission;
-applyMonthBtn.onclick = applyMonthToDateRange;
-clearDateBtn.onclick = clearDateRange;
-
-const now = new Date();
-monthSelect.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
-applyMonthToDateRange();
-updateCommissionByCups();
 </script>
 
 </body>
