@@ -718,16 +718,31 @@ $waitingCount = 0;
 
 $rewardThisMonth = 0;
 
-foreach ($missions as $mission) {
+$activeMissions = [];
+$historyMissions = [];
+
+foreach ($missions as $id => $mission) {
 
     $status = $mission["status"] ?? "";
 
     $my = $mission["participants"][$employeeId] ?? [];
+    $myStatus = $my["status"] ?? "";
+    $expired = $today > ($mission["end_date"] ?? "");
+    $hasParticipation = isset($mission["participants"][$employeeId])
+        || isset($mission["shares"][$employeeId]);
+
+    // งานเปิดและยังไม่หมดเขต หรือส่งงานแล้วแต่แอดมินยังไม่ตรวจ
+    if ($status === "open" && (!$expired || $myStatus === "submitted")) {
+        $activeMissions[$id] = $mission;
+    } elseif ($hasParticipation) {
+        // เก็บประวัติเฉพาะงานที่ตนเองเคยเข้าร่วมหรือได้รับรางวัล
+        $historyMissions[$id] = $mission;
+    }
 
     if (
 
         $status === "open" &&
-
+        !$expired &&
         ($my["status"] ?? "") === "joined"
 
     ) {
@@ -767,6 +782,10 @@ foreach ($missions as $mission) {
     }
 
 }
+
+// เลือกแท็บแสดงผลเท่านั้น ไม่แก้ไขข้อมูลและไม่เปลี่ยนยอดรางวัล
+$showHistory = ($_GET["view"] ?? "") === "history";
+$displayMissions = $showHistory ? $historyMissions : $activeMissions;
 
 ?>
 
@@ -1149,6 +1168,29 @@ textarea {
 
 }
 
+.mission-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.mission-tabs a {
+    flex: 1;
+    padding: 12px 8px;
+    text-align: center;
+    border-radius: 10px;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    font-size: 14px;
+}
+
+.mission-tabs a.selected {
+    background: #2563eb;
+    color: white;
+    border-color: #2563eb;
+}
+
 </style>
 
 </head>
@@ -1270,19 +1312,32 @@ textarea {
 
     <!-- รายการภารกิจ -->
 
-    <h3>รายการภารกิจ</h3>
+    <nav class="mission-tabs" aria-label="รายการภารกิจ">
+        <a href="missions.php"
+           class="<?= !$showHistory ? 'selected' : '' ?>"
+           <?= !$showHistory ? 'aria-current="page"' : '' ?>>
+            ภารกิจปัจจุบัน (<?= count($activeMissions) ?>)
+        </a>
+        <a href="missions.php?view=history"
+           class="<?= $showHistory ? 'selected' : '' ?>"
+           <?= $showHistory ? 'aria-current="page"' : '' ?>>
+            📋 ประวัติภารกิจ (<?= count($historyMissions) ?>)
+        </a>
+    </nav>
 
-    <?php if (empty($missions) && $error === ""): ?>
+    <h3><?= $showHistory ? "ประวัติภารกิจ" : "รายการภารกิจ" ?></h3>
+
+    <?php if (empty($displayMissions) && $error === ""): ?>
 
         <div class="card empty">
 
-            ยังไม่มีภารกิจในขณะนี้
+            <?= $showHistory ? "ยังไม่มีประวัติภารกิจ" : "ยังไม่มีภารกิจในขณะนี้" ?>
 
         </div>
 
     <?php endif; ?>
 
-    <?php foreach ($missions as $id => $mission): ?>
+    <?php foreach ($displayMissions as $id => $mission): ?>
 
         <?php
 
