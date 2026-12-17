@@ -1,20 +1,22 @@
 <?php
+
 session_start();
 
 date_default_timezone_set("Asia/Bangkok");
 
+require_once __DIR__ . "/firebase.php";
+
+header("Cache-Control: no-store");
+
 if (!isset($_SESSION["employee_id"])) {
+
     header("Location: login.php");
     exit;
+
 }
 
 $employeeId = (string) $_SESSION["employee_id"];
 $employeeName = $_SESSION["fullname"] ?? "";
-
-$firebaseUrl =
-    "https://checkin-system-5b6a4-default-rtdb.asia-southeast1.firebasedatabase.app";
-
-$workTime = "08:00:00";
 
 
 // ========================================
@@ -22,75 +24,24 @@ $workTime = "08:00:00";
 // ========================================
 
 function e($value) {
+
     return htmlspecialchars(
         (string) $value,
         ENT_QUOTES,
         "UTF-8"
     );
+
 }
 
-function firebaseGet($path) {
+function money($value) {
 
-    global $firebaseUrl;
+    return number_format((float) $value, 2);
 
-    $context = stream_context_create([
-        "http" => [
-            "timeout" => 15
-        ]
-    ]);
-
-    $json = @file_get_contents(
-        $firebaseUrl . "/" . $path . ".json",
-        false,
-        $context
-    );
-
-    if ($json === false) {
-        throw new Exception(
-            "ไม่สามารถเชื่อมต่อฐานข้อมูลได้"
-        );
-    }
-
-    $data = json_decode($json, true);
-
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        throw new Exception(
-            "ข้อมูลจากฐานข้อมูลไม่ถูกต้อง"
-        );
-    }
-
-    return $data ?? [];
-}
-
-function timeToSeconds($time) {
-
-    $parts = array_map("intval", explode(":", $time));
-
-    return
-        ($parts[0] ?? 0) * 3600 +
-        ($parts[1] ?? 0) * 60 +
-        ($parts[2] ?? 0);
-}
-
-function formatDuration($seconds) {
-
-    $seconds = abs((int) $seconds);
-
-    $minutes = intdiv($seconds, 60);
-    $remaining = $seconds % 60;
-
-    return $minutes . " นาที " . $remaining . " วินาที";
-}
-
-function thaiDate($timestamp) {
-
-    return date("d/m/", $timestamp) .
-        ((int) date("Y", $timestamp) + 543);
 }
 
 function validDate($value) {
 
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+    if (!is_string($value)) {
         return false;
     }
 
@@ -101,137 +52,226 @@ function validDate($value) {
 
     return $date &&
         $date->format("Y-m-d") === $value;
+
+}
+
+function thaiDate($value) {
+
+    $timestamp = strtotime($value);
+
+    return date("d/m/", $timestamp) .
+        ((int) date("Y", $timestamp) + 543);
+
+}
+
+function timeToSeconds($time) {
+
+    $parts = array_map(
+        "intval",
+        explode(":", $time)
+    );
+
+    return
+        ($parts[0] ?? 0) * 3600 +
+        ($parts[1] ?? 0) * 60 +
+        ($parts[2] ?? 0);
+
+}
+
+function duration($seconds) {
+
+    $seconds = abs((int) $seconds);
+
+    return
+
+        intdiv($seconds, 60) . " นาที " .
+
+        ($seconds % 60) . " วินาที";
+
 }
 
 
 // ========================================
-// ตัวกรองรายงาน
+// เลือกช่วงรายงาน
 // ========================================
 
-$showAll = isset($_GET["all"]);
+$today = date("Y-m-d");
 
-$month = (string) (
-    $_GET["month"] ?? date("Y-m")
-);
-
-$startDate = (string) ($_GET["start"] ?? "");
-$endDate = (string) ($_GET["end"] ?? "");
+$month = $_GET["month"] ?? date("Y-m");
 
 if (
-    !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)
+    !is_string($month) ||
+    !preg_match(
+        '/^\d{4}-(0[1-9]|1[0-2])$/',
+        $month
+    )
 ) {
+
     $month = date("Y-m");
+
 }
+
+$startDate = $month . "-01";
+
+$endDate = min(
+
+    date("Y-m-t", strtotime($startDate)),
+
+    $today
+
+);
+
+$startInput = $_GET["start"] ?? "";
+$endInput = $_GET["end"] ?? "";
 
 $error = "";
 $warning = "";
+$salaryError = "";
 
-$rows = [];
-$dailyRows = [];
+if ($startInput !== "" || $endInput !== "") {
 
-$workDays = 0;
+    if (
+        !validDate($startInput) ||
+        !validDate($endInput) ||
+        $startInput > $endInput ||
+        $endInput > $today
+    ) {
 
-$lateCount = 0;
-$earlyCount = 0;
-$onTimeCount = 0;
+        $error = "กรุณาระบุช่วงวันที่ให้ถูกต้อง";
 
-$totalLate = 0;
-$totalEarly = 0;
+    } else {
 
-if (
-    ($startDate !== "" && !validDate($startDate)) ||
-    ($endDate !== "" && !validDate($endDate))
-) {
+        $startDate = $startInput;
 
-    $error = "วันที่ที่เลือกไม่ถูกต้อง";
+        $endDate = $endInput;
 
-} elseif (
-    $startDate !== "" &&
-    $endDate !== "" &&
-    $startDate > $endDate
-) {
+    }
 
-    $error = "วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด";
+}
+
+if ($startDate > $endDate) {
+
+    $error = "ไม่สามารถเลือกรายงานในอนาคตได้";
 
 }
 
 
 // ========================================
-// ดึงข้อมูลเฉพาะพนักงาน
+// ตัวแปรสรุป
+// ========================================
+
+$employee = [];
+
+$rows = [];
+$dailyRows = [];
+$commissionRows = [];
+
+$workDays = 0;
+$offDays = 0;
+
+$earlyCount = 0;
+$lateCount = 0;
+$onTimeCount = 0;
+
+$totalEarly = 0;
+$totalLate = 0;
+
+$allowedOffDays = 0;
+$deductibleOffDays = 0;
+$extraWorkDays = 0;
+
+$baseSalary = 0;
+$extraPay = 0;
+$salaryDeduction = 0;
+
+$salaryPay = 0;
+$commissionTotal = 0;
+
+$employeeType = "";
+
+// เตรียมสำหรับระบบในอนาคต
+
+$missionTotal = null;
+$deductionTotal = null;
+
+
+// ========================================
+// โหลดข้อมูล Firebase
 // ========================================
 
 if ($error === "") {
 
     try {
 
-        $checkins = firebaseGet("checkins");
+        $employees = firebaseGet("employees") ?? [];
 
-        if (!is_array($checkins)) {
-            throw new Exception("รูปแบบข้อมูลไม่ถูกต้อง");
+        $checkins = firebaseGet("checkins") ?? [];
+
+        $commissions = firebaseGet("commissions") ?? [];
+
+        if (
+            !is_array($employees) ||
+            !is_array($checkins) ||
+            !is_array($commissions)
+        ) {
+
+            throw new RuntimeException(
+                "รูปแบบฐานข้อมูลไม่ถูกต้อง"
+            );
+
         }
 
-        /*
-         * รองรับข้อมูลเก่าที่ไม่มี employee_id
-         * เฉพาะกรณีที่ตรวจสอบแล้วว่าชื่อไม่ซ้ำ
-         */
+        if (
+            !isset($employees[$employeeId]) ||
+            !is_array($employees[$employeeId])
+        ) {
 
-        $allowLegacyName = false;
+            throw new RuntimeException(
+                "ไม่พบข้อมูลพนักงาน"
+            );
 
-        $hasLegacyRows = false;
+        }
 
-        foreach ($checkins as $item) {
+        $employee = $employees[$employeeId];
+
+        $employeeName =
+            $employee["fullname"] ?? "";
+
+        $employeeType =
+            $employee["employee_type"] ?? "fulltime";
+
+
+        // =================================
+        // ตรวจสอบชื่อซ้ำสำหรับข้อมูลเก่า
+        // =================================
+
+        $matchedIds = [];
+
+        foreach ($employees as $id => $emp) {
 
             if (
-                is_array($item) &&
-                empty($item["employee_id"]) &&
-                ($item["employee"] ?? "") === $employeeName
+                is_array($emp) &&
+                ($emp["fullname"] ?? "") === $employeeName
             ) {
-                $hasLegacyRows = true;
-                break;
-            }
 
-        }
-
-        if ($hasLegacyRows && $employeeName !== "") {
-
-            try {
-
-                $employees = firebaseGet("employees");
-                $matchedIds = [];
-
-                foreach ($employees as $id => $employee) {
-
-                    if (
-                        is_array($employee) &&
-                        ($employee["fullname"] ?? "") === $employeeName
-                    ) {
-
-                        $matchedIds[] = (string) $id;
-
-                    }
-
-                }
-
-                $allowLegacyName =
-                    count($matchedIds) === 1 &&
-                    $matchedIds[0] === $employeeId;
-
-            } catch (Exception $ex) {
-
-                $allowLegacyName = false;
-
-            }
-
-            if (!$allowLegacyName) {
-
-                $warning =
-                    "ข้อมูลเก่าบางรายการไม่มีรหัสพนักงาน " .
-                    "จึงไม่สามารถยืนยันเจ้าของรายการได้";
+                $matchedIds[] = (string) $id;
 
             }
 
         }
 
+        $allowLegacyName =
+
+            $employeeName !== "" &&
+
+            count($matchedIds) === 1 &&
+
+            $matchedIds[0] === $employeeId;
+
+
+        // =================================
+        // ประวัติการเข้างาน
+        // =================================
 
         foreach ($checkins as $item) {
 
@@ -239,30 +279,37 @@ if ($error === "") {
                 continue;
             }
 
-            // ตรวจสอบเจ้าของข้อมูล
-
             if (!empty($item["employee_id"])) {
 
-                if ((string) $item["employee_id"] !== $employeeId) {
+                if (
+                    (string) $item["employee_id"] !==
+                    $employeeId
+                ) {
                     continue;
                 }
 
             } else {
 
                 if (
-                    !$allowLegacyName ||
-                    ($item["employee"] ?? "") !== $employeeName
+                    ($item["employee"] ?? "") !==
+                    $employeeName
                 ) {
                     continue;
                 }
 
+                if (!$allowLegacyName) {
+
+                    $warning =
+                        "ไม่สามารถยืนยันเจ้าของข้อมูลเก่าบางรายการได้";
+
+                    continue;
+
+                }
+
             }
 
-            // ตรวจสอบ Timestamp
-
             if (
-                empty($item["timestamp"]) ||
-                !is_numeric($item["timestamp"])
+                !is_numeric($item["timestamp"] ?? null)
             ) {
                 continue;
             }
@@ -271,44 +318,23 @@ if ($error === "") {
                 $item["timestamp"] / 1000
             );
 
-            $date = date("Y-m-d", $timestamp);
-
-            // กรองช่วงวันที่
-
-            if (!$showAll) {
-
-                if ($startDate !== "" || $endDate !== "") {
-
-                    if (
-                        $startDate !== "" &&
-                        $date < $startDate
-                    ) {
-                        continue;
-                    }
-
-                    if (
-                        $endDate !== "" &&
-                        $date > $endDate
-                    ) {
-                        continue;
-                    }
-
-                } else {
-
-                    if (substr($date, 0, 7) !== $month) {
-                        continue;
-                    }
-
-                }
-
-            }
-
-            $time = $item["time"] ?? date(
-                "H:i:s",
+            $date = date(
+                "Y-m-d",
                 $timestamp
             );
 
             if (
+                $date < $startDate ||
+                $date > $endDate
+            ) {
+                continue;
+            }
+
+            $time = $item["time"] ??
+                date("H:i:s", $timestamp);
+
+            if (
+                !is_string($time) ||
                 !preg_match(
                     '/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/',
                     $time
@@ -320,25 +346,35 @@ if ($error === "") {
             }
 
             $diff =
+
                 timeToSeconds($time) -
-                timeToSeconds($workTime);
+
+                timeToSeconds("08:00:00");
 
             $row = [
-                "timestamp" => $timestamp,
+
                 "date" => $date,
+
                 "time" => $time,
+
+                "timestamp" => $timestamp,
+
                 "diff" => $diff,
-                "distance" => $item["distance"] ?? null
+
+                "distance" =>
+                    $item["distance"] ?? null
+
             ];
 
-            /*
-             * หากวันเดียวกันมีหลายรายการ
-             * ใช้การเช็คอินครั้งแรกในการสรุป
-             */
+            // นับการเช็คอินครั้งแรกของแต่ละวัน
 
             if (
+
                 !isset($dailyRows[$date]) ||
-                $timestamp < $dailyRows[$date]["timestamp"]
+
+                $timestamp <
+                    $dailyRows[$date]["timestamp"]
+
             ) {
 
                 $dailyRows[$date] = $row;
@@ -347,29 +383,25 @@ if ($error === "") {
 
         }
 
+        ksort($dailyRows);
+
         $rows = array_values($dailyRows);
-
-        usort($rows, function ($a, $b) {
-
-            return $b["timestamp"] <=> $a["timestamp"];
-
-        });
 
         $workDays = count($rows);
 
         foreach ($rows as $row) {
 
-            $diff = $row["diff"];
-
-            if ($diff > 0) {
+            if ($row["diff"] > 0) {
 
                 $lateCount++;
-                $totalLate += $diff;
 
-            } elseif ($diff < 0) {
+                $totalLate += $row["diff"];
+
+            } elseif ($row["diff"] < 0) {
 
                 $earlyCount++;
-                $totalEarly += abs($diff);
+
+                $totalEarly += abs($row["diff"]);
 
             } else {
 
@@ -379,18 +411,214 @@ if ($error === "") {
 
         }
 
-    } catch (Exception $ex) {
 
-        $error = "ไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่";
+        // =================================
+        // คำนวณค่าแรงตามสูตรแอดมินเดิม
+        // =================================
+
+        $start = new DateTimeImmutable($startDate);
+
+        $end = new DateTimeImmutable($endDate);
+
+        $totalDays = $start->diff($end)->days + 1;
+
+        $offDays = max(
+
+            0,
+
+            $totalDays - $workDays
+
+        );
+
+        if ($employeeType === "parttime") {
+
+            if (
+                !is_numeric($employee["daily_wage"] ?? null) ||
+                $employee["daily_wage"] < 0
+            ) {
+
+                $salaryError =
+                    "ยังไม่ได้กำหนดค่าแรงรายวัน";
+
+            } else {
+
+                $dailyWage =
+                    (float) $employee["daily_wage"];
+
+                $baseSalary =
+                    $workDays * $dailyWage;
+
+                $salaryPay = $baseSalary;
+
+            }
+
+        } else {
+
+            if (
+                !is_numeric($employee["salary"] ?? null) ||
+                $employee["salary"] < 0
+            ) {
+
+                $salaryError =
+                    "ยังไม่ได้กำหนดเงินเดือน";
+
+            } else {
+
+                $monthlySalary =
+                    (float) $employee["salary"];
+
+                $perDay = $monthlySalary / 30;
+
+                $allowedOffDays = (int) floor(
+
+                    $totalDays / 7
+
+                );
+
+                $deductibleOffDays = max(
+
+                    0,
+
+                    $offDays - $allowedOffDays
+
+                );
+
+                $extraWorkDays = max(
+
+                    0,
+
+                    $allowedOffDays - $offDays
+
+                );
+
+                $baseSalary =
+
+                    $perDay * $totalDays;
+
+                $salaryDeduction =
+
+                    $deductibleOffDays * $perDay;
+
+                $extraPay =
+
+                    $extraWorkDays * $perDay;
+
+                $salaryPay = max(
+
+                    0,
+
+                    $baseSalary -
+
+                    $salaryDeduction +
+
+                    $extraPay
+
+                );
+
+            }
+
+        }
+
+
+        // =================================
+        // คำนวณค่าคอมมิชชัน
+        // =================================
+
+        foreach ($commissions as $item) {
+
+            if (
+                !is_array($item) ||
+                !validDate($item["date"] ?? null)
+            ) {
+                continue;
+            }
+
+            $date = $item["date"];
+
+            if (
+                $date < $startDate ||
+                $date > $endDate
+            ) {
+                continue;
+            }
+
+            $shares = $item["shares"] ?? [];
+
+            if (
+                !is_array($shares) ||
+                !is_numeric($shares[$employeeId] ?? null)
+            ) {
+                continue;
+            }
+
+            $myShare =
+                (float) $shares[$employeeId];
+
+            $selectedEmployees =
+                $item["employees"] ?? [];
+
+            $commissionRows[] = [
+
+                "date" => $date,
+
+                "cups" =>
+                    (int) ($item["cups"] ?? 0),
+
+                "total_commission" =>
+                    (float) ($item["total_commission"] ?? 0),
+
+                "people_count" =>
+
+                    is_array($selectedEmployees)
+
+                    ? count($selectedEmployees)
+
+                    : 0,
+
+                "my_share" => $myShare
+
+            ];
+
+            $commissionTotal += $myShare;
+
+        }
+
+        usort(
+
+            $commissionRows,
+
+            function ($a, $b) {
+
+                return strcmp(
+                    $a["date"],
+                    $b["date"]
+                );
+
+            }
+
+        );
+
+    } catch (Throwable $ex) {
 
         error_log($ex->getMessage());
+
+        $error =
+            "ไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่";
 
     }
 
 }
+
+$currentIncome =
+
+    $salaryPay +
+
+    $commissionTotal;
+
 ?>
 
 <!DOCTYPE html>
+
 <html lang="th">
 
 <head>
@@ -402,7 +630,7 @@ if ($error === "") {
     content="width=device-width, initial-scale=1"
 >
 
-<title>ข้อมูลการทำงานของฉัน</title>
+<title>รายได้และประวัติการทำงาน</title>
 
 <style>
 
@@ -412,7 +640,7 @@ if ($error === "") {
 
 body {
     margin: 0;
-    padding: 20px;
+    padding: 16px;
     font-family: system-ui, sans-serif;
     background: #f1f5f9;
     color: #0f172a;
@@ -424,15 +652,15 @@ body {
 }
 
 .card {
-    background: #fff;
-    padding: 22px;
+    background: white;
     border-radius: 16px;
-    margin-bottom: 18px;
+    padding: 20px;
+    margin-bottom: 16px;
     box-shadow: 0 3px 12px rgba(0,0,0,.04);
 }
 
 h2, h3 {
-    margin-top: 0;
+    margin: 0 0 16px;
 }
 
 .small {
@@ -441,75 +669,89 @@ h2, h3 {
 }
 
 .back {
-    display: inline-block;
-    margin-bottom: 18px;
     color: #2563eb;
     text-decoration: none;
+    display: inline-block;
+    margin-bottom: 15px;
     font-weight: 600;
 }
 
 .filters {
     display: grid;
     grid-template-columns:
-        repeat(auto-fit, minmax(150px, 1fr));
+        repeat(auto-fit,minmax(150px,1fr));
     gap: 12px;
 }
 
 label {
     display: block;
     font-size: 13px;
+    margin-bottom: 6px;
     color: #475569;
-    margin-bottom: 7px;
-    font-weight: 600;
 }
 
 input {
     width: 100%;
-    padding: 11px;
-    border-radius: 8px;
-    border: 1px solid #cbd5e1;
-    font: inherit;
-    background: white;
     min-width: 0;
-}
-
-.actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 15px;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font: inherit;
 }
 
 .btn {
     display: inline-block;
-    padding: 11px 16px;
+    padding: 12px 15px;
     border: none;
-    border-radius: 8px;
-    font: inherit;
-    color: white;
-    cursor: pointer;
-    text-decoration: none;
-}
-
-.blue {
     background: #2563eb;
+    color: white;
+    border-radius: 9px;
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
 }
 
-.gray {
+.btn-gray {
     background: #64748b;
 }
 
-.stats-grid {
+.actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+}
+
+.income-card {
+    background: #1e40af;
+    color: white;
+    padding: 24px;
+    border-radius: 16px;
+    margin-bottom: 16px;
+}
+
+.income-value {
+    font-size: 38px;
+    font-weight: 700;
+    margin: 10px 0;
+}
+
+.income-date {
+    font-size: 13px;
+    opacity: .85;
+}
+
+.stats {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 12px;
+    grid-template-columns: repeat(2,1fr);
+    gap: 10px;
 }
 
 .stat {
-    padding: 18px 14px;
-    background: #f8fafc;
-    border-radius: 12px;
+    padding: 14px;
     border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
 }
 
 .stat-label {
@@ -518,85 +760,38 @@ input {
 }
 
 .stat-value {
-    font-size: 30px;
+    font-size: 24px;
     font-weight: 700;
-    margin: 7px 0;
+    margin-top: 6px;
 }
 
-.unit {
-    font-size: 13px;
-    font-weight: normal;
-}
-
-.green-text {
+.green {
     color: #16a34a;
 }
 
-.red-text {
+.red {
     color: #dc2626;
-}
-
-.time-summary {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    margin-top: 12px;
-}
-
-.time-box {
-    border-radius: 10px;
-    padding: 14px;
-    font-size: 14px;
-}
-
-.time-late {
-    background: #fef2f2;
-    color: #b91c1c;
-}
-
-.time-early {
-    background: #f0fdf4;
-    color: #15803d;
 }
 
 .income-row {
     display: flex;
     justify-content: space-between;
-    gap: 12px;
     padding: 14px 0;
+    gap: 12px;
     border-bottom: 1px solid #e2e8f0;
     font-size: 14px;
 }
 
-.net-income {
+.total {
     display: flex;
     justify-content: space-between;
-    padding: 18px;
-    margin-top: 15px;
+    gap: 10px;
     background: #eff6ff;
     color: #1d4ed8;
+    padding: 16px;
     border-radius: 10px;
+    margin-top: 15px;
     font-weight: 700;
-}
-
-.notice {
-    padding: 12px;
-    margin-top: 14px;
-    background: #f1f5f9;
-    border-radius: 8px;
-    color: #64748b;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-.notice.error {
-    background: #fef2f2;
-    color: #b91c1c;
-}
-
-.notice.warning {
-    background: #fffbeb;
-    color: #92400e;
 }
 
 .table-wrap {
@@ -609,16 +804,16 @@ table {
     font-size: 14px;
 }
 
+th,td {
+    padding: 12px 9px;
+    border-bottom: 1px solid #e2e8f0;
+    white-space: nowrap;
+    text-align: center;
+}
+
 th {
     background: #f8fafc;
     color: #475569;
-}
-
-th, td {
-    padding: 14px 10px;
-    text-align: left;
-    white-space: nowrap;
-    border-bottom: 1px solid #e2e8f0;
 }
 
 .badge {
@@ -629,54 +824,51 @@ th, td {
     font-weight: 600;
 }
 
-.late {
-    background: #fee2e2;
-    color: #991b1b;
-}
-
-.early {
+.badge-green {
     background: #dcfce7;
     color: #166534;
 }
 
-.ontime {
+.badge-red {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.badge-gray {
     background: #e2e8f0;
     color: #334155;
 }
 
+.notice {
+    background: #f8fafc;
+    color: #64748b;
+    padding: 12px;
+    border-radius: 9px;
+    font-size: 13px;
+    margin-top: 12px;
+    line-height: 1.6;
+}
+
+.warning {
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.error {
+    background: #fef2f2;
+    color: #dc2626;
+}
+
 .empty {
-    padding: 30px 10px;
     text-align: center;
     color: #64748b;
+    padding: 25px;
 }
 
-.footer {
-    color: #94a3b8;
-    text-align: center;
-    font-size: 12px;
-    margin: 20px 0;
-}
+@media(min-width:768px) {
 
-@media (min-width: 768px) {
-
-    .stats-grid {
-        grid-template-columns: repeat(4, 1fr);
-    }
-
-}
-
-@media (max-width: 480px) {
-
-    body {
-        padding: 12px;
-    }
-
-    .card {
-        padding: 16px;
-    }
-
-    .stat-value {
-        font-size: 26px;
+    .stats {
+        grid-template-columns: repeat(4,1fr);
     }
 
 }
@@ -698,13 +890,29 @@ th, td {
 
     <div class="card">
 
-        <h2>ข้อมูลการทำงานของฉัน</h2>
+        <h2>รายได้ของฉัน</h2>
 
         <b><?= e($employeeName) ?></b>
 
         <div class="small">
+
             รหัสพนักงาน: <?= e($employeeId) ?>
+
         </div>
+
+        <?php if (!empty($employee)): ?>
+
+            <div class="small">
+
+                <?= $employeeType === "parttime"
+
+                    ? "พนักงาน Part-time"
+
+                    : "พนักงานประจำ" ?>
+
+            </div>
+
+        <?php endif; ?>
 
     </div>
 
@@ -713,9 +921,9 @@ th, td {
 
     <div class="card">
 
-        <h3>รอบการทำงาน</h3>
+        <h3>เลือกรอบรายงาน</h3>
 
-        <form method="get" action="report.php">
+        <form method="get">
 
             <div class="filters">
 
@@ -725,35 +933,38 @@ th, td {
 
                     <input
                         type="month"
-                        name="month"
                         id="monthSelect"
+                        name="month"
                         value="<?= e($month) ?>"
+                        max="<?= date("Y-m") ?>"
                     >
 
                 </div>
 
                 <div>
 
-                    <label>ตั้งแต่วันที่</label>
+                    <label>วันที่เริ่มต้น</label>
 
                     <input
                         type="date"
-                        name="start"
                         id="startDate"
+                        name="start"
                         value="<?= e($startDate) ?>"
+                        max="<?= e($today) ?>"
                     >
 
                 </div>
 
                 <div>
 
-                    <label>ถึงวันที่</label>
+                    <label>วันที่สิ้นสุด</label>
 
                     <input
                         type="date"
-                        name="end"
                         id="endDate"
+                        name="end"
                         value="<?= e($endDate) ?>"
+                        max="<?= e($today) ?>"
                     >
 
                 </div>
@@ -762,66 +973,96 @@ th, td {
 
             <div class="actions">
 
-                <button class="btn blue" type="submit">
+                <button type="submit" class="btn">
+
                     แสดงรายงาน
+
                 </button>
 
-                <a href="report.php" class="btn gray">
-                    เดือนปัจจุบัน
-                </a>
+                <a href="report.php" class="btn btn-gray">
 
-                <a href="report.php?all=1" class="btn gray">
-                    ดูทั้งหมด
+                    เดือนปัจจุบัน
+
                 </a>
 
             </div>
 
         </form>
 
-        <?php if ($error !== ""): ?>
+    </div>
+
+
+    <?php if ($error !== ""): ?>
+
+        <div class="card">
 
             <div class="notice error">
+
                 <?= e($error) ?>
+
             </div>
 
-        <?php endif; ?>
+        </div>
 
-        <?php if ($warning !== ""): ?>
+    <?php else: ?>
 
-            <div class="notice warning">
-                <?= e($warning) ?>
+        <!-- รายได้รวม -->
+
+        <div class="income-card">
+
+            <div>
+
+                รายได้สะสมประมาณการ
+
             </div>
 
-        <?php endif; ?>
+            <div class="income-value">
 
-    </div>
+                <?php if ($salaryError === ""): ?>
 
+                    ฿<?= money($currentIncome) ?>
 
-    <!-- สรุปการทำงาน -->
+                <?php else: ?>
 
-    <div class="card">
+                    —
 
-        <h3>สรุปการทำงาน</h3>
+                <?php endif; ?>
 
-        <?php if ($error !== ""): ?>
-
-            <div class="empty">
-                ไม่สามารถแสดงข้อมูลสรุปได้
             </div>
 
-        <?php else: ?>
+            <div class="income-date">
 
-            <div class="stats-grid">
+                <?= e(thaiDate($startDate)) ?>
+
+                -
+
+                <?= e(thaiDate($endDate)) ?>
+
+            </div>
+
+        </div>
+
+
+        <!-- สรุปเวลาเข้างาน -->
+
+        <div class="card">
+
+            <h3>สรุปการเข้างาน</h3>
+
+            <div class="stats">
 
                 <div class="stat">
 
                     <div class="stat-label">
-                        วันที่ลงเวลา
+
+                        วันทำงาน
+
                     </div>
 
                     <div class="stat-value">
-                        <?= $workDays ?>
-                        <span class="unit">วัน</span>
+
+                        <?= $workDays ?> วัน
+
                     </div>
 
                 </div>
@@ -829,25 +1070,31 @@ th, td {
                 <div class="stat">
 
                     <div class="stat-label">
+
+                        วันที่ไม่ได้ลงเวลา
+
+                    </div>
+
+                    <div class="stat-value">
+
+                        <?= $offDays ?> วัน
+
+                    </div>
+
+                </div>
+
+                <div class="stat">
+
+                    <div class="stat-label">
+
                         มาเร็ว
+
                     </div>
 
-                    <div class="stat-value green-text">
-                        <?= $earlyCount ?>
-                        <span class="unit">วัน</span>
-                    </div>
+                    <div class="stat-value green">
 
-                </div>
+                        <?= $earlyCount ?> วัน
 
-                <div class="stat">
-
-                    <div class="stat-label">
-                        ตรงเวลา
-                    </div>
-
-                    <div class="stat-value">
-                        <?= $onTimeCount ?>
-                        <span class="unit">วัน</span>
                     </div>
 
                 </div>
@@ -855,220 +1102,408 @@ th, td {
                 <div class="stat">
 
                     <div class="stat-label">
+
                         มาสาย
+
                     </div>
 
-                    <div class="stat-value red-text">
-                        <?= $lateCount ?>
-                        <span class="unit">วัน</span>
+                    <div class="stat-value red">
+
+                        <?= $lateCount ?> วัน
+
                     </div>
 
                 </div>
 
             </div>
 
-            <div class="time-summary">
+            <div class="notice">
 
-                <div class="time-box time-early">
+                มาเร็วสะสม:
 
-                    มาเร็วสะสม<br>
+                <b class="green">
 
-                    <b>
-                        <?= e(formatDuration($totalEarly)) ?>
-                    </b>
+                    <?= e(duration($totalEarly)) ?>
+
+                </b>
+
+                <br>
+
+                มาสายสะสม:
+
+                <b class="red">
+
+                    <?= e(duration($totalLate)) ?>
+
+                </b>
+
+            </div>
+
+            <?php if ($warning !== ""): ?>
+
+                <div class="notice warning">
+
+                    <?= e($warning) ?>
 
                 </div>
 
-                <div class="time-box time-late">
+            <?php endif; ?>
 
-                    มาสายสะสม<br>
+        </div>
 
-                    <b>
-                        <?= e(formatDuration($totalLate)) ?>
-                    </b>
+
+        <!-- รายละเอียดรายได้ -->
+
+        <div class="card">
+
+            <h3>รายละเอียดรายได้</h3>
+
+            <?php if ($salaryError !== ""): ?>
+
+                <div class="notice warning">
+
+                    <?= e($salaryError) ?>
 
                 </div>
 
+            <?php else: ?>
+
+                <div class="income-row">
+
+                    <span>ค่าจ้างตามรอบ</span>
+
+                    <b><?= money($baseSalary) ?></b>
+
+                </div>
+
+                <?php if ($employeeType !== "parttime"): ?>
+
+                    <div class="income-row">
+
+                        <span>
+
+                            ค่าแรงเพิ่มจากสิทธิ์วันหยุดที่ไม่ได้ใช้
+
+                        </span>
+
+                        <b class="green">
+
+                            +<?= money($extraPay) ?>
+
+                        </b>
+
+                    </div>
+
+                    <div class="income-row">
+
+                        <span>
+
+                            หยุดเกินสิทธิ์ตามสูตรเดิม
+
+                        </span>
+
+                        <b class="red">
+
+                            -<?= money($salaryDeduction) ?>
+
+                        </b>
+
+                    </div>
+
+                <?php endif; ?>
+
+                <div class="income-row">
+
+                    <span>ค่าจ้างหลังคำนวณ</span>
+
+                    <b><?= money($salaryPay) ?></b>
+
+                </div>
+
+            <?php endif; ?>
+
+            <div class="income-row">
+
+                <span>ค่าคอมมิชชัน</span>
+
+                <b class="green">
+
+                    +<?= money($commissionTotal) ?>
+
+                </b>
+
             </div>
 
-        <?php endif; ?>
+            <div class="income-row">
 
-    </div>
+                <span>รางวัลภารกิจ</span>
 
+                <span class="small">
 
-    <!-- เตรียมส่วนรายได้ -->
+                    ยังไม่เชื่อมต่อ
 
-    <div class="card">
+                </span>
 
-        <h3>รายได้ของฉัน</h3>
-
-        <div class="income-row">
-            <span>ค่าจ้าง / เงินเดือน</span>
-            <b>—</b>
-        </div>
-
-        <div class="income-row">
-            <span>ค่าคอมมิชชัน</span>
-            <b class="green-text">—</b>
-        </div>
-
-        <div class="income-row">
-            <span>รางวัลภารกิจ</span>
-            <b class="green-text">—</b>
-        </div>
-
-        <div class="income-row">
-            <span>รายการหักเงิน</span>
-            <b class="red-text">—</b>
-        </div>
-
-        <div class="net-income">
-
-            <span>รายได้สุทธิ</span>
-            <span>— บาท</span>
-
-        </div>
-
-        <div class="notice">
-            ยังไม่ได้เชื่อมต่อระบบคำนวณรายได้
-        </div>
-
-    </div>
-
-
-    <!-- ประวัติการเข้างาน -->
-
-    <div class="card">
-
-        <h3>ประวัติการเข้างาน</h3>
-
-        <?php if ($error !== ""): ?>
-
-            <div class="empty">
-                ไม่สามารถโหลดประวัติได้
             </div>
 
-        <?php elseif (count($rows) === 0): ?>
+            <div class="income-row">
 
-            <div class="empty">
-                ไม่พบข้อมูลในช่วงวันที่ที่เลือก
+                <span>รายการหักเพิ่มเติม</span>
+
+                <span class="small">
+
+                    ยังไม่เชื่อมต่อ
+
+                </span>
+
             </div>
 
-        <?php else: ?>
+            <div class="total">
 
-            <div class="table-wrap">
+                <span>รวมรายได้ปัจจุบัน</span>
 
-                <table>
+                <span>
 
-                    <thead>
+                    <?= $salaryError === ""
 
-                        <tr>
+                        ? money($currentIncome) . " บาท"
 
-                            <th>วันที่</th>
-                            <th>เวลา</th>
-                            <th>สถานะ</th>
-                            <th>ระยะห่าง</th>
+                        : "—" ?>
 
-                        </tr>
+                </span>
 
-                    </thead>
+            </div>
 
-                    <tbody>
+            <div class="notice">
 
-                        <?php foreach ($rows as $row): ?>
+                ยอดคำนวณตามสูตรเดิมของร้าน
+
+                ยังไม่ใช่ยอดเงินเดือนที่ยืนยันแล้ว
+
+            </div>
+
+        </div>
+
+
+        <!-- ตารางค่าคอมมิชชัน -->
+
+        <div class="card">
+
+            <h3>รายละเอียดค่าคอมมิชชัน</h3>
+
+            <?php if (empty($commissionRows)): ?>
+
+                <div class="empty">
+
+                    ไม่มีค่าคอมมิชชันในช่วงนี้
+
+                </div>
+
+            <?php else: ?>
+
+                <div class="table-wrap">
+
+                    <table>
+
+                        <thead>
 
                             <tr>
 
-                                <td>
-                                    <?= e(thaiDate($row["timestamp"])) ?>
-                                </td>
+                                <th>วันที่</th>
 
-                                <td>
-                                    <?= e($row["time"]) ?>
-                                </td>
+                                <th>จำนวนแก้ว</th>
 
-                                <td>
+                                <th>ค่าคอมรวม</th>
 
-                                    <?php if ($row["diff"] > 0): ?>
+                                <th>จำนวนคน</th>
 
-                                        <span class="badge late">
-
-                                            สาย
-                                            <?= e(formatDuration($row["diff"])) ?>
-
-                                        </span>
-
-                                    <?php elseif ($row["diff"] < 0): ?>
-
-                                        <span class="badge early">
-
-                                            เร็ว
-                                            <?= e(formatDuration($row["diff"])) ?>
-
-                                        </span>
-
-                                    <?php else: ?>
-
-                                        <span class="badge ontime">
-                                            ตรงเวลา
-                                        </span>
-
-                                    <?php endif; ?>
-
-                                </td>
-
-                                <td>
-
-                                    <?php if (is_numeric($row["distance"])): ?>
-
-                                        <?= number_format(
-                                            $row["distance"],
-                                            1
-                                        ) ?> ม.
-
-                                    <?php else: ?>
-
-                                        —
-
-                                    <?php endif; ?>
-
-                                </td>
+                                <th>ได้รับ</th>
 
                             </tr>
 
-                        <?php endforeach; ?>
+                        </thead>
 
-                    </tbody>
+                        <tbody>
 
-                </table>
+                            <?php foreach ($commissionRows as $row): ?>
 
-            </div>
+                                <tr>
 
-        <?php endif; ?>
+                                    <td>
 
-    </div>
+                                        <?= e(thaiDate($row["date"])) ?>
 
-    <div class="footer">
+                                    </td>
 
-        Employee Management System
+                                    <td>
 
-    </div>
+                                        <?= $row["cups"] ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?= money($row["total_commission"]) ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?= $row["people_count"] ?>
+
+                                    </td>
+
+                                    <td class="green">
+
+                                        <?= money($row["my_share"]) ?>
+
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            <?php endif; ?>
+
+        </div>
+
+
+        <!-- ตารางประวัติลงเวลา -->
+
+        <div class="card">
+
+            <h3>ประวัติการเข้างาน</h3>
+
+            <?php if (empty($rows)): ?>
+
+                <div class="empty">
+
+                    ไม่พบข้อมูลการเข้างาน
+
+                </div>
+
+            <?php else: ?>
+
+                <div class="table-wrap">
+
+                    <table>
+
+                        <thead>
+
+                            <tr>
+
+                                <th>วันที่</th>
+
+                                <th>เวลา</th>
+
+                                <th>สถานะ</th>
+
+                                <th>ต่างจากเวลา</th>
+
+                                <th>ระยะห่าง</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            <?php foreach ($rows as $row): ?>
+
+                                <tr>
+
+                                    <td>
+
+                                        <?= e(thaiDate($row["date"])) ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?= e($row["time"]) ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?php if ($row["diff"] > 0): ?>
+
+                                            <span class="badge badge-red">
+
+                                                มาสาย
+
+                                            </span>
+
+                                        <?php elseif ($row["diff"] < 0): ?>
+
+                                            <span class="badge badge-green">
+
+                                                มาเร็ว
+
+                                            </span>
+
+                                        <?php else: ?>
+
+                                            <span class="badge badge-gray">
+
+                                                ตรงเวลา
+
+                                            </span>
+
+                                        <?php endif; ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?= e(duration($row["diff"])) ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?= is_numeric($row["distance"])
+
+                                            ? number_format($row["distance"], 1) . " ม."
+
+                                            : "—" ?>
+
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            <?php endif; ?>
+
+        </div>
+
+    <?php endif; ?>
 
 </div>
 
-
 <script>
 
-const monthSelect = document.getElementById("monthSelect");
-const startDate = document.getElementById("startDate");
-const endDate = document.getElementById("endDate");
+document.getElementById("monthSelect")
+    .addEventListener("change", () => {
 
-monthSelect.addEventListener("change", () => {
+        document.getElementById("startDate").value = "";
 
-    startDate.value = "";
-    endDate.value = "";
+        document.getElementById("endDate").value = "";
 
-});
+    });
 
 </script>
 
