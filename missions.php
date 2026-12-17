@@ -22,6 +22,41 @@ $employeeName = $_SESSION["fullname"] ?? "";
 
 $today = date("Y-m-d");
 
+// รอบปัจจุบัน: วันที่ 1–15 หรือ 16–วันสุดท้ายของเดือน
+$defaultStart = date("Y-m-") . ((int) date("d") <= 15 ? "01" : "16");
+$defaultEnd = (int) date("d") <= 15
+    ? date("Y-m-") . "15"
+    : date("Y-m-t");
+
+function validMissionDate($value) {
+    if (!is_string($value) || !preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $value)) {
+        return false;
+    }
+    [$year, $month, $day] = array_map("intval", explode("-", $value));
+    return checkdate($month, $day, $year);
+}
+
+$rangeStart = $_GET["start_date"] ?? $defaultStart;
+$rangeEnd = $_GET["end_date"] ?? $defaultEnd;
+$rangeError = "";
+
+if (!validMissionDate($rangeStart) || !validMissionDate($rangeEnd)
+    || $rangeStart > $rangeEnd) {
+    $rangeStart = $defaultStart;
+    $rangeEnd = $defaultEnd;
+    $rangeError = "ช่วงวันที่ไม่ถูกต้อง ระบบจึงแสดงรอบปัจจุบัน";
+}
+
+$showHistory = ($_GET["view"] ?? "") === "history";
+$rangeQuery = http_build_query([
+    "start_date" => $rangeStart,
+    "end_date" => $rangeEnd
+]);
+
+function missionDateInRange($value, $start, $end) {
+    return validMissionDate($value) && $value >= $start && $value <= $end;
+}
+
 $missions = [];
 
 $error = "";
@@ -100,7 +135,8 @@ function finishAction($message) {
 
         bin2hex(random_bytes(32));
 
-    header("Location: missions.php");
+    global $rangeQuery;
+    header("Location: missions.php?" . $rangeQuery);
 
     exit;
 
@@ -716,7 +752,7 @@ $activeCount = 0;
 
 $waitingCount = 0;
 
-$rewardThisMonth = 0;
+$rewardSatangInRange = 0;
 
 $activeMissions = [];
 $historyMissions = [];
@@ -736,7 +772,12 @@ foreach ($missions as $id => $mission) {
         $activeMissions[$id] = $mission;
     } elseif ($hasParticipation) {
         // เก็บประวัติเฉพาะงานที่ตนเองเคยเข้าร่วมหรือได้รับรางวัล
-        $historyMissions[$id] = $mission;
+        $historyDate = $status === "approved"
+            ? ($mission["approved_date"] ?? "")
+            : ($mission["end_date"] ?? "");
+        if (missionDateInRange($historyDate, $rangeStart, $rangeEnd)) {
+            $historyMissions[$id] = $mission;
+        }
     }
 
     if (
@@ -767,24 +808,24 @@ foreach ($missions as $id => $mission) {
 
         $status === "approved" &&
 
-        substr($mission["approved_date"] ?? "", 0, 7)
-
-            === date("Y-m")
+        missionDateInRange(
+            $mission["approved_date"] ?? "",
+            $rangeStart,
+            $rangeEnd
+        )
 
     ) {
 
-        $rewardThisMonth +=
-
-            ($mission["shares"][$employeeId] ?? 0)
-
-            / 100;
+        $rewardSatangInRange += (int) ($mission["shares"][$employeeId] ?? 0);
 
     }
 
 }
 
-// เลือกแท็บแสดงผลเท่านั้น ไม่แก้ไขข้อมูลและไม่เปลี่ยนยอดรางวัล
-$showHistory = ($_GET["view"] ?? "") === "history";
+// เลือกแท็บแสดงผล ไม่แก้ไขข้อมูล Firebase
+$activeUrl = "missions.php?" . $rangeQuery;
+$historyUrl = $activeUrl . "&view=history";
+$rewardInRange = $rewardSatangInRange / 100;
 $displayMissions = $showHistory ? $historyMissions : $activeMissions;
 
 ?>
@@ -1191,6 +1232,37 @@ textarea {
     border-color: #2563eb;
 }
 
+.range-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 10px;
+}
+.range-grid label {
+    display: block;
+    font-size: 13px;
+    color: #475569;
+}
+.range-grid input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 8px;
+    margin-top: 6px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: white;
+    color: #0f172a;
+    font: inherit;
+}
+.range-reset {
+    display: block;
+    text-align: center;
+    margin-top: 12px;
+    font-size: 14px;
+}
+@media (max-width: 340px) {
+    .range-grid { grid-template-columns: 1fr; }
+}
 </style>
 
 </head>
@@ -1218,7 +1290,30 @@ textarea {
     </div>
 
 
-    <!-- รางวัลสะสมประจำเดือน -->
+    <!-- เลือกช่วงวันที่รับรู้รางวัล -->
+    <div class="card">
+        <h3>เลือกช่วงวันที่</h3>
+        <form method="get" action="missions.php">
+            <?php if ($showHistory): ?>
+                <input type="hidden" name="view" value="history">
+            <?php endif; ?>
+            <div class="range-grid">
+                <label>วันที่เริ่มต้น
+                    <input type="date" name="start_date" value="<?= e($rangeStart) ?>" required>
+                </label>
+                <label>วันที่สิ้นสุด
+                    <input type="date" name="end_date" value="<?= e($rangeEnd) ?>" required>
+                </label>
+            </div>
+            <button type="submit">แสดงยอดตามช่วงวันที่</button>
+            <a class="range-reset" href="<?= $showHistory ? 'missions.php?view=history' : 'missions.php' ?>">กลับไปรอบปัจจุบัน</a>
+        </form>
+        <?php if ($rangeError !== ""): ?>
+            <div class="notice error"><?= e($rangeError) ?></div>
+        <?php endif; ?>
+    </div>
+
+    <!-- รางวัลรวมตามวันที่อนุมัติ -->
 
     <?php if ($error === ""): ?>
 
@@ -1226,19 +1321,19 @@ textarea {
 
             <div>
 
-                รางวัลภารกิจที่อนุมัติแล้วในเดือนนี้
+                รางวัลภารกิจที่อนุมัติในช่วงที่เลือก
 
             </div>
 
             <div class="reward-value">
 
-                ฿<?= money($rewardThisMonth) ?>
+                ฿<?= money($rewardInRange) ?>
 
             </div>
 
             <div style="font-size:13px;">
 
-                ยอดรางวัลที่ได้รับการอนุมัติ
+                <?= e(thaiDate($rangeStart)) ?> – <?= e(thaiDate($rangeEnd)) ?><br>คำนวณตามวันที่แอดมินอนุมัติ
 
             </div>
 
@@ -1313,25 +1408,28 @@ textarea {
     <!-- รายการภารกิจ -->
 
     <nav class="mission-tabs" aria-label="รายการภารกิจ">
-        <a href="missions.php"
+        <a href="<?= e($activeUrl) ?>"
            class="<?= !$showHistory ? 'selected' : '' ?>"
            <?= !$showHistory ? 'aria-current="page"' : '' ?>>
             ภารกิจปัจจุบัน (<?= count($activeMissions) ?>)
         </a>
-        <a href="missions.php?view=history"
+        <a href="<?= e($historyUrl) ?>"
            class="<?= $showHistory ? 'selected' : '' ?>"
            <?= $showHistory ? 'aria-current="page"' : '' ?>>
             📋 ประวัติภารกิจ (<?= count($historyMissions) ?>)
         </a>
     </nav>
 
-    <h3><?= $showHistory ? "ประวัติภารกิจ" : "รายการภารกิจ" ?></h3>
+    <h3><?= $showHistory ? "ประวัติภารกิจในช่วงที่เลือก" : "รายการภารกิจ" ?></h3>
+    <?php if ($showHistory): ?>
+        <p class="small">งานที่อนุมัติยึดวันที่อนุมัติ งานอื่นยึดวันสิ้นสุดภารกิจ</p>
+    <?php endif; ?>
 
     <?php if (empty($displayMissions) && $error === ""): ?>
 
         <div class="card empty">
 
-            <?= $showHistory ? "ยังไม่มีประวัติภารกิจ" : "ยังไม่มีภารกิจในขณะนี้" ?>
+            <?= $showHistory ? "ไม่มีประวัติภารกิจในช่วงที่เลือก" : "ยังไม่มีภารกิจในขณะนี้" ?>
 
         </div>
 
@@ -1650,6 +1748,10 @@ textarea {
             <!-- ผลการอนุมัติ -->
 
             <?php if ($status === "approved"): ?>
+
+                <?php if (validMissionDate($mission["approved_date"] ?? "")): ?>
+                    <p class="small">วันที่อนุมัติ: <?= e(thaiDate($mission["approved_date"])) ?></p>
+                <?php endif; ?>
 
                 <?php if ($hasReward): ?>
 
