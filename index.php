@@ -504,7 +504,37 @@ h2 {
 
     </div>
 
+    <!-- เมนูภารกิจประจำสัปดาห์ -->
 
+<div class="card">
+
+    <div class="menu-title">
+
+        ภารกิจและรางวัล
+
+    </div>
+
+    <a href="missions.php" class="menu-item">
+
+        <span class="menu-icon">🎯</span>
+
+        <div>
+
+            ภารกิจประจำสัปดาห์
+
+            <div class="small">
+
+                เข้าร่วมภารกิจและรับเงินรางวัล
+
+            </div>
+
+        </div>
+
+        <span class="arrow">›</span>
+
+    </a>
+
+</div>
     <!-- เมนูแอดมิน -->
 
     <?php if ($role === "admin"): ?>
