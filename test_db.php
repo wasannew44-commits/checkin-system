@@ -1,3 +1,5 @@
 <?php
-require 'db.php';
-echo "DB Connected OK";
+
+http_response_code(410);
+
+exit("Database test endpoint disabled.");
