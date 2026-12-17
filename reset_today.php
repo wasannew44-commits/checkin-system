@@ -1,37 +1,16 @@
 <?php
-session_start();
-require_once "db.php"; // ⭐ สำคัญมาก
 
-/* ต้องเป็น admin เท่านั้น */
-if (!isset($_SESSION["employee_id"]) || $_SESSION["role"] !== "admin") {
-  echo "DENIED";
-  exit;
-}
+http_response_code(410);
 
-/* รับ employee_id */
-if (!isset($_POST["employee_id"])) {
-  echo "NO_ID";
-  exit;
-}
+header("Content-Type: application/json; charset=utf-8");
+header("Cache-Control: no-store");
 
-$employee_id = intval($_POST["employee_id"]);
+echo json_encode([
 
-/* ลบเฉพาะเช็คอิน "วันนี้" */
-$stmt = $conn->prepare("
-  DELETE FROM checkins
-  WHERE employee_id = ?
-  AND checkin_date = CURDATE()
-");
+    "success" => false,
 
-if (!$stmt) {
-  echo "PREPARE_ERROR";
-  exit;
-}
+    "message" => "ระบบรีเซ็ตการลงเวลาเดิมถูกปิดใช้งาน"
 
-$stmt->bind_param("i", $employee_id);
+], JSON_UNESCAPED_UNICODE);
 
-if ($stmt->execute()) {
-  echo "OK";
-} else {
-  echo "ERROR";
-}
+exit;
