@@ -829,11 +829,54 @@ if ($error === "") {
 // รายได้สุทธิ
 // ========================================
 
+// ========================================
+// คำนวณเงินรางวัลภารกิจ
+// ========================================
+
+$missionTotal = 0;
+
+$missionRows = [];
+
+if ($error === "") {
+
+    try {
+
+        $missionData = firebaseMissionRewards(
+
+            $employeeId,
+
+            $startDate,
+
+            $endDate
+
+        );
+
+        $missionTotal = $missionData["total"];
+
+        $missionRows = $missionData["rows"];
+
+    } catch (Throwable $ex) {
+
+        error_log($ex->getMessage());
+
+        $error = "ไม่สามารถโหลดเงินรางวัลภารกิจได้";
+
+    }
+
+}
+
+
+// ========================================
+// รายได้สุทธิ
+// ========================================
+
 $grossIncome =
 
     $salaryPay +
 
-    $commissionTotal;
+    $commissionTotal +
+
+    $missionTotal;
 
 $currentIncome =
 
@@ -1694,15 +1737,15 @@ th {
 
             <div class="income-row">
 
-                <span>รางวัลภารกิจ</span>
+    <span>รางวัลภารกิจ</span>
 
-                <span class="small">
+    <b class="green">
 
-                    ยังไม่เชื่อมต่อ
+        +<?= money($missionTotal) ?>
 
-                </span>
+    </b>
 
-            </div>
+</div>
 
             <div class="income-row">
 
@@ -1763,7 +1806,116 @@ th {
         </div>
 
 
-        <!-- รายละเอียดรายการหักเงิน -->
+    <!-- รายละเอียดรางวัลภารกิจ -->
+
+<div class="card">
+
+    <h3>🎯 รางวัลภารกิจของฉัน</h3>
+
+    <?php if (empty($missionRows)): ?>
+
+        <div class="empty">
+
+            ไม่มีรางวัลภารกิจในช่วงนี้
+
+        </div>
+
+    <?php else: ?>
+
+        <div class="table-wrap">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+
+                        <th>วันที่อนุมัติ</th>
+
+                        <th>ภารกิจ</th>
+
+                        <th>รางวัลรวม</th>
+
+                        <th>จำนวนคน</th>
+
+                        <th>ได้รับ</th>
+
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    <?php foreach ($missionRows as $row): ?>
+
+                        <tr>
+
+                            <td>
+
+                                <?= e(thaiDate($row["date"])) ?>
+
+                            </td>
+
+                            <td class="reason">
+
+                                <?= e($row["title"]) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= money($row["total_reward"]) ?>
+
+                            </td>
+
+                            <td>
+
+                                <?= $row["people_count"] ?>
+
+                            </td>
+
+                            <td class="green">
+
+                                +<?= money($row["my_reward"]) ?>
+
+                            </td>
+
+                        </tr>
+
+                    <?php endforeach; ?>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+        <div class="total">
+
+            <span>รวมรางวัลภารกิจ</span>
+
+            <span class="green">
+
+                <?= money($missionTotal) ?> บาท
+
+            </span>
+
+        </div>
+
+    <?php endif; ?>
+
+    <div class="actions">
+
+        <a href="missions.php" class="btn">
+
+            ดูภารกิจทั้งหมด
+
+        </a>
+
+    </div>
+
+</div>    
+    <!-- รายละเอียดรายการหักเงิน -->
 
         <div class="card">
 
