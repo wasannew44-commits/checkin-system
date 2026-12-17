@@ -9,14 +9,15 @@ require_once __DIR__ . "/firebase.php";
 header("Cache-Control: no-store");
 
 if (!isset($_SESSION["employee_id"])) {
-
     header("Location: login.php");
     exit;
-
 }
 
 $employeeId = (string) $_SESSION["employee_id"];
 $employeeName = $_SESSION["fullname"] ?? "";
+
+$deductionsEnabled =
+    getenv("ENABLE_PAYROLL_DEDUCTIONS") === "1";
 
 
 // ========================================
@@ -60,6 +61,7 @@ function thaiDate($value) {
     $timestamp = strtotime($value);
 
     return date("d/m/", $timestamp) .
+
         ((int) date("Y", $timestamp) + 543);
 
 }
@@ -72,8 +74,11 @@ function timeToSeconds($time) {
     );
 
     return
+
         ($parts[0] ?? 0) * 3600 +
+
         ($parts[1] ?? 0) * 60 +
+
         ($parts[2] ?? 0);
 
 }
@@ -100,11 +105,14 @@ $today = date("Y-m-d");
 $month = $_GET["month"] ?? date("Y-m");
 
 if (
+
     !is_string($month) ||
+
     !preg_match(
         '/^\d{4}-(0[1-9]|1[0-2])$/',
         $month
     )
+
 ) {
 
     $month = date("Y-m");
@@ -122,6 +130,7 @@ $endDate = min(
 );
 
 $startInput = $_GET["start"] ?? "";
+
 $endInput = $_GET["end"] ?? "";
 
 $error = "";
@@ -131,10 +140,15 @@ $salaryError = "";
 if ($startInput !== "" || $endInput !== "") {
 
     if (
+
         !validDate($startInput) ||
+
         !validDate($endInput) ||
+
         $startInput > $endInput ||
+
         $endInput > $today
+
     ) {
 
         $error = "กรุณาระบุช่วงวันที่ให้ถูกต้อง";
@@ -162,9 +176,12 @@ if ($startDate > $endDate) {
 
 $employee = [];
 
+$employeeType = "";
+
 $rows = [];
 $dailyRows = [];
 $commissionRows = [];
+$deductionRows = [];
 
 $workDays = 0;
 $offDays = 0;
@@ -183,20 +200,18 @@ $extraWorkDays = 0;
 $baseSalary = 0;
 $extraPay = 0;
 $salaryDeduction = 0;
-
 $salaryPay = 0;
+
 $commissionTotal = 0;
 
-$employeeType = "";
-
-// เตรียมสำหรับระบบในอนาคต
+$deductionTotal = 0;
+$totalDeductionSatang = 0;
 
 $missionTotal = null;
-$deductionTotal = null;
 
 
 // ========================================
-// โหลดข้อมูล Firebase
+// โหลดข้อมูลจาก Firebase
 // ========================================
 
 if ($error === "") {
@@ -210,9 +225,13 @@ if ($error === "") {
         $commissions = firebaseGet("commissions") ?? [];
 
         if (
+
             !is_array($employees) ||
+
             !is_array($checkins) ||
+
             !is_array($commissions)
+
         ) {
 
             throw new RuntimeException(
@@ -222,8 +241,11 @@ if ($error === "") {
         }
 
         if (
+
             !isset($employees[$employeeId]) ||
+
             !is_array($employees[$employeeId])
+
         ) {
 
             throw new RuntimeException(
@@ -250,8 +272,11 @@ if ($error === "") {
         foreach ($employees as $id => $emp) {
 
             if (
+
                 is_array($emp) &&
+
                 ($emp["fullname"] ?? "") === $employeeName
+
             ) {
 
                 $matchedIds[] = (string) $id;
@@ -282,19 +307,29 @@ if ($error === "") {
             if (!empty($item["employee_id"])) {
 
                 if (
+
                     (string) $item["employee_id"] !==
+
                     $employeeId
+
                 ) {
+
                     continue;
+
                 }
 
             } else {
 
                 if (
+
                     ($item["employee"] ?? "") !==
+
                     $employeeName
+
                 ) {
+
                     continue;
+
                 }
 
                 if (!$allowLegacyName) {
@@ -311,7 +346,9 @@ if ($error === "") {
             if (
                 !is_numeric($item["timestamp"] ?? null)
             ) {
+
                 continue;
+
             }
 
             $timestamp = (int) floor(
@@ -324,24 +361,36 @@ if ($error === "") {
             );
 
             if (
+
                 $date < $startDate ||
+
                 $date > $endDate
+
             ) {
+
                 continue;
+
             }
 
             $time = $item["time"] ??
+
                 date("H:i:s", $timestamp);
 
             if (
+
                 !is_string($time) ||
+
                 !preg_match(
                     '/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/',
                     $time
                 )
+
             ) {
 
-                $time = date("H:i:s", $timestamp);
+                $time = date(
+                    "H:i:s",
+                    $timestamp
+                );
 
             }
 
@@ -366,7 +415,7 @@ if ($error === "") {
 
             ];
 
-            // นับการเช็คอินครั้งแรกของแต่ละวัน
+            // นับเช็คอินครั้งแรกของแต่ละวัน
 
             if (
 
@@ -413,7 +462,7 @@ if ($error === "") {
 
 
         // =================================
-        // คำนวณค่าแรงตามสูตรแอดมินเดิม
+        // คำนวณค่าแรง
         // =================================
 
         $start = new DateTimeImmutable($startDate);
@@ -430,11 +479,17 @@ if ($error === "") {
 
         );
 
+
+        // พนักงาน Part-time
+
         if ($employeeType === "parttime") {
 
             if (
+
                 !is_numeric($employee["daily_wage"] ?? null) ||
+
                 $employee["daily_wage"] < 0
+
             ) {
 
                 $salaryError =
@@ -446,17 +501,24 @@ if ($error === "") {
                     (float) $employee["daily_wage"];
 
                 $baseSalary =
+
                     $workDays * $dailyWage;
 
                 $salaryPay = $baseSalary;
 
             }
 
+
+        // พนักงานประจำ
+
         } else {
 
             if (
+
                 !is_numeric($employee["salary"] ?? null) ||
+
                 $employee["salary"] < 0
+
             ) {
 
                 $salaryError =
@@ -469,15 +531,18 @@ if ($error === "") {
 
                 $perDay = $monthlySalary / 30;
 
+                // หากไม่มีวันทำงาน
+                // ไม่ให้สิทธิ์วันหยุดในสูตรประมาณการ
+
                 $allowedOffDays = 0;
 
-if ($workDays > 0) {
+                if ($workDays > 0) {
 
-    $allowedOffDays = (int) floor(
-        $totalDays / 7
-    );
+                    $allowedOffDays = (int) floor(
+                        $totalDays / 7
+                    );
 
-}
+                }
 
                 $deductibleOffDays = max(
 
@@ -531,28 +596,43 @@ if ($workDays > 0) {
         foreach ($commissions as $item) {
 
             if (
+
                 !is_array($item) ||
+
                 !validDate($item["date"] ?? null)
+
             ) {
+
                 continue;
+
             }
 
             $date = $item["date"];
 
             if (
+
                 $date < $startDate ||
+
                 $date > $endDate
+
             ) {
+
                 continue;
+
             }
 
             $shares = $item["shares"] ?? [];
 
             if (
+
                 !is_array($shares) ||
+
                 !is_numeric($shares[$employeeId] ?? null)
+
             ) {
+
                 continue;
+
             }
 
             $myShare =
@@ -594,13 +674,144 @@ if ($workDays > 0) {
             function ($a, $b) {
 
                 return strcmp(
+
                     $a["date"],
+
                     $b["date"]
+
                 );
 
             }
 
         );
+
+
+        // =================================
+        // ระบบรายการหักเงินรายบุคคล
+        // =================================
+
+        if ($deductionsEnabled) {
+
+            $deductions =
+
+                firebaseGet("deductions") ?? [];
+
+            if (!is_array($deductions)) {
+
+                throw new RuntimeException(
+                    "รูปแบบรายการหักเงินไม่ถูกต้อง"
+                );
+
+            }
+
+            foreach ($deductions as $id => $item) {
+
+                if (!is_array($item)) {
+
+                    continue;
+
+                }
+
+                // แสดงเฉพาะข้อมูลของตัวเอง
+
+                if (
+
+                    (string) ($item["employee_id"] ?? "") !==
+
+                    $employeeId
+
+                ) {
+
+                    continue;
+
+                }
+
+                $date = $item["date"] ?? "";
+
+                if (
+
+                    !validDate($date) ||
+
+                    $date < $startDate ||
+
+                    $date > $endDate
+
+                ) {
+
+                    continue;
+
+                }
+
+                $amountSatang =
+                    $item["amount_satang"] ?? 0;
+
+                if (
+
+                    !is_int($amountSatang) ||
+
+                    $amountSatang <= 0
+
+                ) {
+
+                    throw new RuntimeException(
+                        "ข้อมูลจำนวนเงินไม่ถูกต้อง"
+                    );
+
+                }
+
+                $status =
+                    $item["status"] ?? "";
+
+                $deductionRows[] = [
+
+                    "id" => $id,
+
+                    "date" => $date,
+
+                    "reason" =>
+                        $item["reason"] ?? "",
+
+                    "amount" =>
+                        $amountSatang / 100,
+
+                    "status" => $status
+
+                ];
+
+                // หักเฉพาะรายการที่ยืนยันแล้ว
+
+                if ($status === "approved") {
+
+                    $totalDeductionSatang +=
+                        $amountSatang;
+
+                }
+
+            }
+
+            $deductionTotal =
+
+                $totalDeductionSatang / 100;
+
+            usort(
+
+                $deductionRows,
+
+                function ($a, $b) {
+
+                    return strcmp(
+
+                        $b["date"],
+
+                        $a["date"]
+
+                    );
+
+                }
+
+            );
+
+        }
 
     } catch (Throwable $ex) {
 
@@ -613,11 +824,22 @@ if ($workDays > 0) {
 
 }
 
-$currentIncome =
+
+// ========================================
+// รายได้สุทธิ
+// ========================================
+
+$grossIncome =
 
     $salaryPay +
 
     $commissionTotal;
+
+$currentIncome =
+
+    $grossIncome -
+
+    $deductionTotal;
 
 ?>
 
@@ -643,236 +865,431 @@ $currentIncome =
 }
 
 body {
+
     margin: 0;
+
     padding: 16px;
+
     font-family: system-ui, sans-serif;
+
     background: #f1f5f9;
+
     color: #0f172a;
+
 }
 
 .container {
+
     max-width: 900px;
+
     margin: auto;
+
 }
 
 .card {
+
     background: white;
+
     border-radius: 16px;
+
     padding: 20px;
+
     margin-bottom: 16px;
+
     box-shadow: 0 3px 12px rgba(0,0,0,.04);
+
 }
 
 h2, h3 {
+
     margin: 0 0 16px;
+
 }
 
 .small {
+
     font-size: 13px;
+
     color: #64748b;
+
 }
 
 .back {
+
     color: #2563eb;
+
     text-decoration: none;
+
     display: inline-block;
+
     margin-bottom: 15px;
+
     font-weight: 600;
+
 }
 
 .filters {
+
     display: grid;
+
     grid-template-columns:
+
         repeat(auto-fit,minmax(150px,1fr));
+
     gap: 12px;
+
 }
 
 label {
+
     display: block;
+
     font-size: 13px;
+
     margin-bottom: 6px;
+
     color: #475569;
+
 }
 
 input {
+
     width: 100%;
+
     min-width: 0;
+
     padding: 12px;
+
     border: 1px solid #cbd5e1;
+
     border-radius: 9px;
+
     font: inherit;
+
 }
 
 .btn {
+
     display: inline-block;
+
     padding: 12px 15px;
+
     border: none;
+
     background: #2563eb;
+
     color: white;
+
     border-radius: 9px;
+
     font: inherit;
+
     text-decoration: none;
+
     cursor: pointer;
+
 }
 
 .btn-gray {
+
     background: #64748b;
+
 }
 
 .actions {
+
     display: flex;
+
     gap: 8px;
+
     flex-wrap: wrap;
+
     margin-top: 14px;
+
 }
 
 .income-card {
+
     background: #1e40af;
+
     color: white;
+
     padding: 24px;
+
     border-radius: 16px;
+
     margin-bottom: 16px;
+
 }
 
 .income-value {
+
     font-size: 38px;
+
     font-weight: 700;
+
     margin: 10px 0;
+
 }
 
 .income-date {
+
     font-size: 13px;
+
     opacity: .85;
+
+}
+
+.income-breakdown {
+
+    display: flex;
+
+    flex-wrap: wrap;
+
+    gap: 20px;
+
+    margin-top: 18px;
+
+    font-size: 14px;
+
 }
 
 .stats {
+
     display: grid;
+
     grid-template-columns: repeat(2,1fr);
+
     gap: 10px;
+
 }
 
 .stat {
+
     padding: 14px;
+
     border: 1px solid #e2e8f0;
+
     border-radius: 10px;
+
     background: #f8fafc;
+
 }
 
 .stat-label {
+
     font-size: 13px;
+
     color: #64748b;
+
 }
 
 .stat-value {
+
     font-size: 24px;
+
     font-weight: 700;
+
     margin-top: 6px;
+
 }
 
 .green {
+
     color: #16a34a;
+
 }
 
 .red {
+
     color: #dc2626;
+
 }
 
 .income-row {
+
     display: flex;
+
     justify-content: space-between;
+
     padding: 14px 0;
+
     gap: 12px;
+
     border-bottom: 1px solid #e2e8f0;
+
     font-size: 14px;
+
 }
 
 .total {
+
     display: flex;
+
     justify-content: space-between;
+
     gap: 10px;
+
     background: #eff6ff;
+
     color: #1d4ed8;
+
     padding: 16px;
+
     border-radius: 10px;
+
     margin-top: 15px;
+
     font-weight: 700;
+
 }
 
 .table-wrap {
+
     overflow-x: auto;
+
 }
 
 table {
+
     width: 100%;
+
     border-collapse: collapse;
+
     font-size: 14px;
+
 }
 
 th,td {
+
     padding: 12px 9px;
+
     border-bottom: 1px solid #e2e8f0;
+
     white-space: nowrap;
+
     text-align: center;
+
 }
 
 th {
+
     background: #f8fafc;
+
     color: #475569;
+
 }
 
 .badge {
+
     display: inline-block;
+
     padding: 5px 9px;
+
     border-radius: 20px;
+
     font-size: 12px;
+
     font-weight: 600;
+
 }
 
 .badge-green {
+
     background: #dcfce7;
+
     color: #166534;
+
 }
 
 .badge-red {
+
     background: #fee2e2;
+
     color: #991b1b;
+
 }
 
 .badge-gray {
+
     background: #e2e8f0;
+
     color: #334155;
+
+}
+
+.badge-yellow {
+
+    background: #fef3c7;
+
+    color: #92400e;
+
 }
 
 .notice {
+
     background: #f8fafc;
+
     color: #64748b;
+
     padding: 12px;
+
     border-radius: 9px;
+
     font-size: 13px;
+
     margin-top: 12px;
+
     line-height: 1.6;
+
 }
 
 .warning {
+
     background: #fffbeb;
+
     color: #92400e;
+
 }
 
 .error {
+
     background: #fef2f2;
+
     color: #dc2626;
+
 }
 
 .empty {
+
     text-align: center;
+
     color: #64748b;
+
     padding: 25px;
+
+}
+
+.reason {
+
+    white-space: normal;
+
+    min-width: 150px;
+
+    max-width: 400px;
+
+    overflow-wrap: anywhere;
+
+    text-align: left;
+
 }
 
 @media(min-width:768px) {
 
     .stats {
+
         grid-template-columns: repeat(4,1fr);
+
     }
 
 }
@@ -886,7 +1303,9 @@ th {
 <div class="container">
 
     <a href="index.php" class="back">
+
         ← กลับหน้าหลัก
+
     </a>
 
 
@@ -1010,13 +1429,18 @@ th {
 
     <?php else: ?>
 
-        <!-- รายได้รวม -->
+
+        <!-- รายได้สุทธิ -->
 
         <div class="income-card">
 
             <div>
 
-                รายได้สะสมประมาณการ
+                <?= $deductionsEnabled
+
+                    ? "รายได้สุทธิประมาณการ"
+
+                    : "รายได้สะสมประมาณการ" ?>
 
             </div>
 
@@ -1043,6 +1467,36 @@ th {
                 <?= e(thaiDate($endDate)) ?>
 
             </div>
+
+            <?php if (
+
+                $salaryError === "" &&
+
+                $deductionsEnabled
+
+            ): ?>
+
+                <div class="income-breakdown">
+
+                    <div>
+
+                        รายได้ก่อนหัก<br>
+
+                        <b>฿<?= money($grossIncome) ?></b>
+
+                    </div>
+
+                    <div>
+
+                        รายการหักเพิ่มเติม<br>
+
+                        <b>-฿<?= money($deductionTotal) ?></b>
+
+                    </div>
+
+                </div>
+
+            <?php endif; ?>
 
         </div>
 
@@ -1254,17 +1708,37 @@ th {
 
                 <span>รายการหักเพิ่มเติม</span>
 
-                <span class="small">
+                <?php if ($deductionsEnabled): ?>
 
-                    ยังไม่เชื่อมต่อ
+                    <b class="red">
 
-                </span>
+                        -<?= money($deductionTotal) ?>
+
+                    </b>
+
+                <?php else: ?>
+
+                    <span class="small">
+
+                        ยังไม่เปิดใช้งาน
+
+                    </span>
+
+                <?php endif; ?>
 
             </div>
 
             <div class="total">
 
-                <span>รวมรายได้ปัจจุบัน</span>
+                <span>
+
+                    <?= $deductionsEnabled
+
+                        ? "รายได้สุทธิ"
+
+                        : "รวมรายได้ปัจจุบัน" ?>
+
+                </span>
 
                 <span>
 
@@ -1285,6 +1759,143 @@ th {
                 ยังไม่ใช่ยอดเงินเดือนที่ยืนยันแล้ว
 
             </div>
+
+        </div>
+
+
+        <!-- รายละเอียดรายการหักเงิน -->
+
+        <div class="card">
+
+            <h3>รายการหักเงินของฉัน</h3>
+
+            <?php if (!$deductionsEnabled): ?>
+
+                <div class="notice">
+
+                    ระบบรายการหักเงินยังไม่เปิดใช้งาน
+
+                </div>
+
+            <?php elseif (empty($deductionRows)): ?>
+
+                <div class="empty">
+
+                    ไม่มีรายการหักเงินในช่วงนี้
+
+                </div>
+
+            <?php else: ?>
+
+                <div class="table-wrap">
+
+                    <table>
+
+                        <thead>
+
+                            <tr>
+
+                                <th>วันที่</th>
+
+                                <th>รายละเอียด</th>
+
+                                <th>จำนวนเงิน</th>
+
+                                <th>สถานะ</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            <?php foreach ($deductionRows as $row): ?>
+
+                                <tr>
+
+                                    <td>
+
+                                        <?= e(thaiDate($row["date"])) ?>
+
+                                    </td>
+
+                                    <td class="reason">
+
+                                        <?= e($row["reason"]) ?>
+
+                                    </td>
+
+                                    <td class="red">
+
+                                        <?= money($row["amount"]) ?>
+
+                                    </td>
+
+                                    <td>
+
+                                        <?php if ($row["status"] === "approved"): ?>
+
+                                            <span class="badge badge-red">
+
+                                                ยืนยันแล้ว
+
+                                            </span>
+
+                                        <?php elseif ($row["status"] === "pending"): ?>
+
+                                            <span class="badge badge-yellow">
+
+                                                รอยืนยัน
+
+                                            </span>
+
+                                        <?php elseif ($row["status"] === "cancelled"): ?>
+
+                                            <span class="badge badge-gray">
+
+                                                ยกเลิกแล้ว
+
+                                            </span>
+
+                                        <?php else: ?>
+
+                                            ไม่ทราบสถานะ
+
+                                        <?php endif; ?>
+
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+                <div class="total">
+
+                    <span>ยอดหักที่ยืนยันแล้ว</span>
+
+                    <span class="red">
+
+                        -<?= money($deductionTotal) ?> บาท
+
+                    </span>
+
+                </div>
+
+                <div class="notice">
+
+                    รายการที่รอยืนยันหรือถูกยกเลิก
+
+                    จะไม่ถูกนำไปหักจากรายได้
+
+                </div>
+
+            <?php endif; ?>
 
         </div>
 
@@ -1370,6 +1981,18 @@ th {
                         </tbody>
 
                     </table>
+
+                </div>
+
+                <div class="total">
+
+                    <span>รวมค่าคอมมิชชัน</span>
+
+                    <span>
+
+                        <?= money($commissionTotal) ?> บาท
+
+                    </span>
 
                 </div>
 
@@ -1474,7 +2097,9 @@ th {
 
                                         <?= is_numeric($row["distance"])
 
-                                            ? number_format($row["distance"], 1) . " ม."
+                                            ? number_format(
+                                                $row["distance"], 1
+                                            ) . " ม."
 
                                             : "—" ?>
 
@@ -1512,4 +2137,5 @@ document.getElementById("monthSelect")
 </script>
 
 </body>
+
 </html>
