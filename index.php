@@ -1,37 +1,37 @@
 <?php
+
 session_start();
 
 date_default_timezone_set("Asia/Bangkok");
 
 if (!isset($_SESSION["employee_id"])) {
+
     header("Location: login.php");
-    exit;
-}
-
-// ส่งเวลาเซิร์ฟเวอร์ให้ JavaScript
-if (isset($_GET["clock"])) {
-    header("Content-Type: application/json");
-    header("Cache-Control: no-store");
-
-    echo json_encode([
-        "timestamp" => (int) round(microtime(true) * 1000)
-    ]);
 
     exit;
+
 }
 
 $fullname = $_SESSION["fullname"] ?? "พนักงาน";
+
 $employeeId = $_SESSION["employee_id"];
+
 $role = $_SESSION["role"] ?? "user";
+
 ?>
 
 <!DOCTYPE html>
+
 <html lang="th">
 
 <head>
 
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+>
 
 <title>ระบบพนักงาน</title>
 
@@ -42,183 +42,309 @@ $role = $_SESSION["role"] ?? "user";
 }
 
 body {
+
     margin: 0;
+
     padding: 20px;
+
     font-family: system-ui, sans-serif;
+
     background: #f1f5f9;
+
     color: #0f172a;
+
 }
 
 .container {
+
     max-width: 480px;
+
     margin: auto;
+
 }
 
 .card {
+
     background: white;
+
     padding: 22px;
+
     margin-bottom: 16px;
+
     border-radius: 18px;
+
     box-shadow: 0 3px 12px rgba(0,0,0,.05);
+
 }
 
 .profile {
+
     display: flex;
+
     align-items: center;
+
     gap: 14px;
+
 }
 
 .avatar {
+
     width: 52px;
+
     height: 52px;
+
     background: #dbeafe;
-    color: #2563eb;
+
     border-radius: 50%;
+
     display: flex;
+
     align-items: center;
+
     justify-content: center;
+
     font-size: 24px;
+
 }
 
 h2 {
+
     margin: 0 0 5px;
+
     font-size: 21px;
+
 }
 
 .small {
+
     font-size: 13px;
+
     color: #64748b;
+
     margin: 4px 0;
+
 }
 
 .clock-card {
+
     text-align: center;
+
 }
 
 #date {
+
     color: #64748b;
+
     font-size: 14px;
+
 }
 
 #clock {
+
     font-size: 46px;
+
     font-weight: 700;
+
     margin: 10px 0;
+
     font-variant-numeric: tabular-nums;
+
 }
 
 #attendanceLabel {
+
     font-size: 14px;
+
     font-weight: 600;
+
     padding: 7px 15px;
+
     border-radius: 20px;
+
     display: inline-block;
+
     background: #f1f5f9;
+
     color: #64748b;
+
 }
 
 .btn {
+
     display: block;
+
     width: 100%;
+
     padding: 15px;
+
     margin-top: 12px;
+
     border: none;
+
     border-radius: 11px;
+
     color: white;
+
     cursor: pointer;
+
     text-decoration: none;
+
     text-align: center;
+
     font-size: 15px;
+
     font-weight: 600;
-    transition: .2s;
+
 }
 
 .btn:active {
+
     transform: scale(.98);
+
 }
 
 .btn:disabled {
+
     cursor: not-allowed;
+
     opacity: .7;
+
     transform: none;
+
 }
 
 .blue {
+
     background: #2563eb;
+
 }
 
 .green {
+
     background: #16a34a;
+
 }
 
 .red {
+
     background: #dc2626;
+
 }
 
 .gray {
+
     background: #64748b;
+
 }
 
 .checkin-btn {
+
     padding: 19px;
+
     font-size: 18px;
+
 }
 
 #status {
+
     margin-top: 15px;
+
     padding: 15px;
+
     background: #f8fafc;
+
     border-radius: 10px;
+
     border: 1px solid #e2e8f0;
+
     white-space: pre-line;
+
     text-align: center;
+
     font-size: 14px;
+
     line-height: 1.7;
+
 }
 
 .menu-title {
+
     font-size: 16px;
+
     font-weight: 600;
+
     margin-bottom: 12px;
+
 }
 
 .menu-item {
+
     display: flex;
+
     align-items: center;
+
     gap: 12px;
+
     padding: 16px 5px;
+
     color: #334155;
+
     text-decoration: none;
+
     border-bottom: 1px solid #f1f5f9;
+
 }
 
 .menu-item:last-child {
+
     border-bottom: none;
+
 }
 
 .menu-item:hover {
+
     color: #2563eb;
+
 }
 
 .menu-icon {
+
     font-size: 22px;
+
 }
 
 .arrow {
+
     margin-left: auto;
+
     color: #94a3b8;
+
 }
 
 .logout {
+
     background: #fee2e2;
+
     color: #dc2626;
+
 }
 
 .footer {
+
     text-align: center;
+
     font-size: 12px;
+
     color: #94a3b8;
+
     margin-top: 20px;
+
+}
+
+[hidden] {
+
+    display: none !important;
+
 }
 
 </style>
@@ -233,18 +359,35 @@ h2 {
 
     <div class="card profile">
 
-        <div class="avatar">👤</div>
+        <div class="avatar">
+
+            👤
+
+        </div>
 
         <div>
 
             <h2>
+
                 สวัสดี,
-                <?= htmlspecialchars($fullname, ENT_QUOTES, "UTF-8") ?>
+                <?= htmlspecialchars(
+                    $fullname,
+                    ENT_QUOTES,
+                    "UTF-8"
+                ) ?>
+
             </h2>
 
             <p class="small">
+
                 รหัสพนักงาน:
-                <?= htmlspecialchars($employeeId, ENT_QUOTES, "UTF-8") ?>
+
+                <?= htmlspecialchars(
+                    $employeeId,
+                    ENT_QUOTES,
+                    "UTF-8"
+                ) ?>
+
             </p>
 
         </div>
@@ -256,30 +399,55 @@ h2 {
 
     <div class="card clock-card">
 
-        <div id="date">กำลังโหลดวันที่...</div>
+        <div id="date">
 
-        <div id="clock">--:--:--</div>
+            กำลังโหลดวันที่...
 
-        <div id="attendanceLabel">
-            กำลังตรวจสอบสถานะ
         </div>
 
-        <p class="small">
+        <div id="clock">
+
+            --:--:--
+
+        </div>
+
+        <div id="attendanceLabel">
+
+            กำลังตรวจสอบสถานะ
+
+        </div>
+
+        <p class="small" id="workTimeText">
+
             เวลาเริ่มงาน 08:00 น.
+
         </p>
 
         <button
             id="checkinBtn"
             class="btn gray checkin-btn"
-            onclick="checkIn()"
             disabled
         >
+
             กำลังตรวจสอบ...
+
         </button>
 
         <div id="status">
+
             กำลังตรวจสอบข้อมูลการลงเวลา
+
         </div>
+
+        <button
+            id="retryBtn"
+            class="btn blue"
+            hidden
+        >
+
+            ลองเชื่อมต่อใหม่
+
+        </button>
 
     </div>
 
@@ -289,7 +457,9 @@ h2 {
     <div class="card">
 
         <div class="menu-title">
+
             ข้อมูลของฉัน
+
         </div>
 
         <a href="report.php" class="menu-item">
@@ -297,10 +467,15 @@ h2 {
             <span class="menu-icon">📋</span>
 
             <div>
+
                 ประวัติการทำงาน
+
                 <div class="small">
+
                     ตรวจสอบเวลาเข้าและวันทำงาน
+
                 </div>
+
             </div>
 
             <span class="arrow">›</span>
@@ -312,10 +487,15 @@ h2 {
             <span class="menu-icon">💰</span>
 
             <div>
+
                 รายได้ของฉัน
+
                 <div class="small">
+
                     ดูค่าจ้างและค่าคอมมิชชัน
+
                 </div>
+
             </div>
 
             <span class="arrow">›</span>
@@ -332,13 +512,17 @@ h2 {
         <div class="card">
 
             <div class="menu-title">
+
                 สำหรับผู้ดูแลระบบ
+
             </div>
 
             <a href="admin.php" class="menu-item">
 
                 <span class="menu-icon">⚙️</span>
+
                 จัดการระบบ
+
                 <span class="arrow">›</span>
 
             </a>
@@ -346,7 +530,9 @@ h2 {
             <a href="admin_report.php" class="menu-item">
 
                 <span class="menu-icon">📊</span>
+
                 รายงานพนักงาน
+
                 <span class="arrow">›</span>
 
             </a>
@@ -357,11 +543,15 @@ h2 {
 
 
     <a href="logout.php" class="btn logout">
+
         ออกจากระบบ
+
     </a>
 
     <div class="footer">
+
         Employee Management System
+
     </div>
 
 </div>
@@ -369,144 +559,154 @@ h2 {
 
 <script>
 
-const employeeId = <?= json_encode(
-    $employeeId,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
-) ?>;
-
-const employeeName = <?= json_encode(
-    $fullname,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
-) ?>;
-
-const employeeRole = <?= json_encode(
-    $role,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
-) ?>;
-
-</script>
-
-
-<script type="module">
-
-import {
-    initializeApp
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-
-import {
-    getDatabase,
-    ref,
-    push,
-    get,
-    serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-
-
 // ========================================
-// Firebase Configuration
+// ตัวแปรระบบ
 // ========================================
 
-const firebaseConfig = {
-    apiKey: "AIzaSyBr6DpIWx4lws1fHvTSoePy5fcthnybZD8",
-    authDomain: "checkin-system-5b6a4.firebaseapp.com",
-    databaseURL: "https://checkin-system-5b6a4-default-rtdb.asia-southeast1.firebasedatabase.app",
-    projectId: "checkin-system-5b6a4",
-    storageBucket: "checkin-system-5b6a4.firebasestorage.app",
-    messagingSenderId: "45265472142",
-    appId: "1:45265472142:web:bc0e732b3968efa42dd7df"
-};
+const button =
+    document.getElementById("checkinBtn");
 
-const app = initializeApp(firebaseConfig);
-const db = getDatabase(app);
+const statusBox =
+    document.getElementById("status");
 
+const label =
+    document.getElementById("attendanceLabel");
 
-// ========================================
-// ตั้งค่าระบบลงเวลา
-// ========================================
-
-const officeLat = 16.32803442485856;
-const officeLng = 103.30575654156942;
-
-const allowedRadius = 100;
-const maxAccuracy = 100;
-
-const workStartTime = "08:00:00";
+const retryBtn =
+    document.getElementById("retryBtn");
 
 let serverBaseTime = 0;
+
 let performanceBase = 0;
 
 let clockReady = false;
+
 let attendanceReady = false;
+
 let checkedIn = false;
+
 let loading = false;
+
+let refreshing = false;
+
 let checkedDate = "";
 
-const button = document.getElementById("checkinBtn");
-const status = document.getElementById("status");
-const label = document.getElementById("attendanceLabel");
+let csrfToken = "";
+
+let workStartTime = "08:00:00";
 
 
 // ========================================
-// ดึงเวลาเซิร์ฟเวอร์
+// ติดต่อระบบ PHP
 // ========================================
 
-async function syncServerTime() {
+async function requestAPI(options = {}) {
 
-    const response = await fetch("index.php?clock=1", {
-        cache: "no-store",
-        credentials: "same-origin"
-    });
+    const response = await fetch(
 
-    if (!response.ok) {
-        throw new Error("ไม่สามารถดึงเวลาเซิร์ฟเวอร์ได้");
-    }
+        "save_checkin.php",
+
+        {
+
+            cache: "no-store",
+
+            credentials: "same-origin",
+
+            ...options
+
+        }
+
+    );
 
     const data = await response.json();
 
-    if (!Number.isFinite(data.timestamp)) {
-        throw new Error("เวลาเซิร์ฟเวอร์ไม่ถูกต้อง");
+    if (response.status === 401) {
+
+        window.location.href = "login.php";
+
+        throw new Error("กรุณาเข้าสู่ระบบใหม่");
+
     }
 
-    serverBaseTime = data.timestamp;
-    performanceBase = performance.now();
+    return {
 
-    clockReady = true;
+        response,
+
+        data
+
+    };
 
 }
+
+
+// ========================================
+// เวลาจากเซิร์ฟเวอร์
+// ========================================
 
 function getServerNow() {
 
     return new Date(
+
         serverBaseTime +
+
         (performance.now() - performanceBase)
+
     );
 
 }
 
 function getBangkokTime(date) {
 
-    return new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Bangkok",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23"
-    }).format(date);
+    return new Intl.DateTimeFormat(
+
+        "en-GB",
+
+        {
+
+            timeZone: "Asia/Bangkok",
+
+            hour: "2-digit",
+
+            minute: "2-digit",
+
+            second: "2-digit",
+
+            hourCycle: "h23"
+
+        }
+
+    ).format(date);
 
 }
 
 function getBangkokDate(date) {
 
-    const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Bangkok",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-    }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat(
 
-    const year = parts.find(p => p.type === "year").value;
-    const month = parts.find(p => p.type === "month").value;
-    const day = parts.find(p => p.type === "day").value;
+        "en-CA",
+
+        {
+
+            timeZone: "Asia/Bangkok",
+
+            year: "numeric",
+
+            month: "2-digit",
+
+            day: "2-digit"
+
+        }
+
+    ).formatToParts(date);
+
+    const year =
+        parts.find(p => p.type === "year").value;
+
+    const month =
+        parts.find(p => p.type === "month").value;
+
+    const day =
+        parts.find(p => p.type === "day").value;
 
     return `${year}-${month}-${day}`;
 
@@ -514,49 +714,44 @@ function getBangkokDate(date) {
 
 
 // ========================================
-// อัปเดตนาฬิกาและปุ่ม
+// เปลี่ยนสถานะบนหน้าจอ
 // ========================================
 
-function updateClock() {
+function setLabel(text, background, color) {
 
-    if (!clockReady) return;
+    label.textContent = text;
 
-    const now = getServerNow();
+    label.style.background = background;
 
-    document.getElementById("clock").innerText =
-        getBangkokTime(now);
-
-    document.getElementById("date").innerText =
-        now.toLocaleDateString("th-TH", {
-            timeZone: "Asia/Bangkok",
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric"
-        });
-
-    const today = getBangkokDate(now);
-
-    if (attendanceReady && checkedDate !== today && !loading) {
-
-        attendanceReady = false;
-        checkedIn = false;
-
-        checkToday();
-
-    }
-
-    updateButton();
+    label.style.color = color;
 
 }
 
 function updateButton() {
 
-    if (loading || !clockReady || !attendanceReady) {
+    if (loading) {
 
         button.disabled = true;
-        button.className = "btn gray checkin-btn";
-        button.innerText = "กำลังตรวจสอบ...";
+
+        button.className =
+            "btn gray checkin-btn";
+
+        button.textContent =
+            "กำลังบันทึกข้อมูล...";
+
+        return;
+
+    }
+
+    if (!clockReady || !attendanceReady) {
+
+        button.disabled = true;
+
+        button.className =
+            "btn gray checkin-btn";
+
+        button.textContent =
+            "กำลังตรวจสอบ...";
 
         return;
 
@@ -565,12 +760,22 @@ function updateButton() {
     if (checkedIn) {
 
         button.disabled = true;
-        button.className = "btn gray checkin-btn";
-        button.innerText = "✓ ลงเวลาเรียบร้อยแล้ว";
 
-        label.innerText = "ลงเวลาแล้ว";
-        label.style.background = "#dcfce7";
-        label.style.color = "#15803d";
+        button.className =
+            "btn gray checkin-btn";
+
+        button.textContent =
+            "✓ ลงเวลาเรียบร้อยแล้ว";
+
+        setLabel(
+
+            "ลงเวลาแล้ว",
+
+            "#dcfce7",
+
+            "#15803d"
+
+        );
 
         return;
 
@@ -582,21 +787,39 @@ function updateButton() {
 
     if (time > workStartTime) {
 
-        button.className = "btn red checkin-btn";
-        button.innerText = "⚠️ เช็คอิน (มาสาย)";
+        button.className =
+            "btn red checkin-btn";
 
-        label.innerText = "เลยเวลาเข้างาน";
-        label.style.background = "#fee2e2";
-        label.style.color = "#dc2626";
+        button.textContent =
+            "⚠️ เช็คอิน (มาสาย)";
+
+        setLabel(
+
+            "เลยเวลาเข้างาน",
+
+            "#fee2e2",
+
+            "#dc2626"
+
+        );
 
     } else {
 
-        button.className = "btn green checkin-btn";
-        button.innerText = "📍 เช็คอินเข้างาน";
+        button.className =
+            "btn green checkin-btn";
 
-        label.innerText = "อยู่ในเวลาเข้างาน";
-        label.style.background = "#dcfce7";
-        label.style.color = "#15803d";
+        button.textContent =
+            "📍 เช็คอินเข้างาน";
+
+        setLabel(
+
+            "อยู่ในเวลาเข้างาน",
+
+            "#dcfce7",
+
+            "#15803d"
+
+        );
 
     }
 
@@ -604,62 +827,200 @@ function updateButton() {
 
 
 // ========================================
-// ตรวจสอบประวัติการลงเวลาวันนี้
+// อัปเดตนาฬิกา
 // ========================================
 
-async function findTodayCheckin() {
+function updateClock() {
 
-    const today = getBangkokDate(getServerNow());
+    if (!clockReady) return;
 
-    const snapshot = await get(ref(db, "checkins"));
-    const data = snapshot.val();
+    const now = getServerNow();
 
-    if (!data) return null;
+    document.getElementById("clock")
+        .textContent = getBangkokTime(now);
 
-    return Object.values(data).find(c => {
+    document.getElementById("date")
+        .textContent = now.toLocaleDateString(
 
-        if (!c || !c.timestamp) return false;
+            "th-TH",
 
-        const date = new Date(c.timestamp);
+            {
 
-        if (Number.isNaN(date.getTime())) return false;
+                timeZone: "Asia/Bangkok",
 
-        const rowDate = getBangkokDate(date);
+                weekday: "long",
 
-        const sameEmployee = c.employee_id
-            ? String(c.employee_id) === String(employeeId)
-            : c.employee === employeeName;
+                year: "numeric",
 
-        return sameEmployee && rowDate === today;
+                month: "long",
 
-    }) || null;
+                day: "numeric"
+
+            }
+
+        );
+
+    const today = getBangkokDate(now);
+
+    // เปลี่ยนวันใหม่อัตโนมัติ
+
+    if (
+
+        attendanceReady &&
+
+        checkedDate !== today &&
+
+        !refreshing &&
+
+        !loading
+
+    ) {
+
+        attendanceReady = false;
+
+        refreshStatus();
+
+    }
+
+    updateButton();
 
 }
 
-async function checkToday() {
+
+// ========================================
+// แสดงรายละเอียดการลงเวลา
+// ========================================
+
+function showCheckin(checkin) {
+
+    if (!checkin) return;
+
+    checkedIn = true;
+
+    checkedDate = checkin.date;
+
+    const checkinStatus = checkin.is_late
+
+        ? "⚠️ มาสาย"
+
+        : "✅ ตรงเวลา / มาเร็ว";
+
+    let distanceText = "";
+
+    if (
+
+        checkin.distance !== null &&
+
+        checkin.distance !== undefined
+
+    ) {
+
+        distanceText =
+
+            "\nระยะห่าง: " +
+
+            Number(checkin.distance).toFixed(1) +
+
+            " เมตร";
+
+    }
+
+    statusBox.textContent =
+
+        "✅ วันนี้ลงเวลาเรียบร้อยแล้ว\n" +
+
+        "เวลา: " + checkin.time +
+
+        distanceText +
+
+        "\nสถานะ: " + checkinStatus;
+
+}
+
+
+// ========================================
+// ตรวจสอบสถานะจาก PHP
+// ========================================
+
+async function refreshStatus() {
+
+    if (refreshing || loading) {
+
+        return;
+
+    }
+
+    refreshing = true;
+
+    retryBtn.hidden = true;
 
     try {
 
-        const previous = await findTodayCheckin();
+        const { response, data } =
+            await requestAPI();
 
-        checkedDate = getBangkokDate(getServerNow());
-        checkedIn = Boolean(previous);
+        if (!response.ok || !data.success) {
+
+            throw new Error(
+
+                data.message ||
+
+                "ไม่สามารถโหลดข้อมูลได้"
+
+            );
+
+        }
+
+        if (!Number.isFinite(data.server_timestamp)) {
+
+            throw new Error(
+
+                "ข้อมูลเวลาจากเซิร์ฟเวอร์ไม่ถูกต้อง"
+
+            );
+
+        }
+
+        serverBaseTime =
+            data.server_timestamp;
+
+        performanceBase =
+            performance.now();
+
+        clockReady = true;
+
         attendanceReady = true;
 
-        if (previous) {
+        checkedDate = data.date;
 
-            const time = previous.time ||
-                getBangkokTime(new Date(previous.timestamp));
+        csrfToken = data.csrf_token;
 
-            status.innerText =
-                "✅ วันนี้คุณลงเวลาแล้ว\n" +
-                "เวลา: " + time + "\n" +
-                "สถานะ: " +
-                (time > workStartTime ? "มาสาย" : "ตรงเวลา / มาเร็ว");
+        workStartTime =
+
+            data.work_start_time ||
+
+            "08:00:00";
+
+        document.getElementById("workTimeText")
+            .textContent =
+
+                "เวลาเริ่มงาน " +
+
+                workStartTime.slice(0, 5) +
+
+                " น.";
+
+        checkedIn = Boolean(data.checked_in);
+
+        if (checkedIn && data.checkin) {
+
+            showCheckin(data.checkin);
 
         } else {
 
-            status.innerText = "ยังไม่ได้ลงเวลาเข้างานวันนี้";
+            statusBox.textContent =
+
+                "ยังไม่ได้ลงเวลาเข้างานวันนี้";
 
         }
 
@@ -667,203 +1028,257 @@ async function checkToday() {
 
         attendanceReady = false;
 
-        status.innerText =
-            "❌ ไม่สามารถตรวจสอบประวัติได้ กรุณารีเฟรชหน้า";
+        statusBox.textContent =
 
-        console.error(error);
+            "❌ " +
 
-    }
+            (error.message || "เชื่อมต่อระบบไม่ได้");
 
-    updateButton();
+        setLabel(
 
-}
+            "ไม่สามารถเชื่อมต่อ",
 
+            "#fee2e2",
 
-// ========================================
-// ระบบเช็คอิน
-// ========================================
+            "#dc2626"
 
-async function checkIn() {
-
-    if (loading || checkedIn || !attendanceReady) return;
-
-    if (!navigator.geolocation) {
-
-        status.innerText = "❌ อุปกรณ์ไม่รองรับ GPS";
-        return;
-
-    }
-
-    loading = true;
-    updateButton();
-
-    status.innerText = "📍 กำลังตรวจสอบตำแหน่ง...";
-
-    try {
-
-        const pos = await new Promise((resolve, reject) => {
-
-            navigator.geolocation.getCurrentPosition(
-                resolve,
-                reject,
-                {
-                    enableHighAccuracy: true,
-                    timeout: 15000,
-                    maximumAge: 0
-                }
-            );
-
-        });
-
-        const {
-            latitude,
-            longitude,
-            accuracy
-        } = pos.coords;
-
-        if (accuracy > maxAccuracy) {
-
-            status.innerText =
-                `⚠️ GPS ยังไม่แม่นยำ (${accuracy.toFixed(1)} เมตร)`;
-
-            return;
-
-        }
-
-        const distance = getDistance(
-            latitude,
-            longitude,
-            officeLat,
-            officeLng
         );
 
-        if (distance > allowedRadius) {
-
-            status.innerText =
-                `❌ อยู่นอกพื้นที่ลงเวลา\nระยะห่าง ${distance.toFixed(1)} เมตร`;
-
-            return;
-
-        }
-
-        status.innerText = "🔎 กำลังตรวจสอบข้อมูล...";
-
-        await syncServerTime();
-
-        const previous = await findTodayCheckin();
-
-        if (previous) {
-
-            checkedIn = true;
-            checkedDate = getBangkokDate(getServerNow());
-
-            status.innerText =
-                "✅ วันนี้คุณลงเวลาแล้ว\nเวลา: " +
-                (previous.time || getBangkokTime(
-                    new Date(previous.timestamp)
-                ));
-
-            return;
-
-        }
-
-        // ดึงเวลาล่าสุดก่อนบันทึก
-        await syncServerTime();
-
-        const now = getServerNow();
-        const time = getBangkokTime(now);
-        const today = getBangkokDate(now);
-
-        const isLate = time > workStartTime;
-
-        status.innerText = "💾 กำลังบันทึกข้อมูล...";
-
-        await push(ref(db, "checkins"), {
-
-            employee_id: employeeId,
-            employee: employeeName,
-            role: employeeRole,
-
-            time: time,
-            timestamp: serverTimestamp(),
-
-            lat: latitude,
-            lng: longitude,
-
-            distance: Number(distance.toFixed(2)),
-
-            date: today,
-            is_late: isLate
-
-        });
-
-        checkedIn = true;
-        checkedDate = today;
-
-        status.innerText =
-            "✅ ลงเวลาสำเร็จ\n" +
-            "เวลา: " + time + "\n" +
-            "ระยะห่าง: " + distance.toFixed(1) + " เมตร\n\n" +
-            (isLate
-                ? "⚠️ วันนี้คุณมาสาย"
-                : "👏 ลงเวลาเรียบร้อย ทำดีมาก");
-
-    } catch (error) {
-
-        console.error(error);
-
-        if (error.code === 1) {
-
-            status.innerText =
-                "❌ กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง";
-
-        } else if (error.code === 2 || error.code === 3) {
-
-            status.innerText =
-                "❌ ไม่สามารถระบุตำแหน่งได้ กรุณาลองใหม่";
-
-        } else {
-
-            status.innerText =
-                "❌ ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบประวัติก่อนลองใหม่";
-
-        }
+        retryBtn.hidden = false;
 
     } finally {
 
-        loading = false;
+        refreshing = false;
+
+        updateClock();
+
         updateButton();
 
     }
 
 }
 
-window.checkIn = checkIn;
-
 
 // ========================================
-// คำนวณระยะห่าง GPS
+// ลงเวลาเข้างาน
 // ========================================
 
-function getDistance(lat1, lon1, lat2, lon2) {
+async function checkIn() {
 
-    const R = 6371000;
+    if (
 
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLon = (lon2 - lon1) * Math.PI / 180;
+        loading ||
 
-    const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(lat1 * Math.PI / 180) *
-        Math.cos(lat2 * Math.PI / 180) *
-        Math.sin(dLon / 2) ** 2;
+        checkedIn ||
 
-    return R * (
-        2 * Math.atan2(
-            Math.sqrt(a),
-            Math.sqrt(1 - a)
-        )
-    );
+        !attendanceReady
+
+    ) {
+
+        return;
+
+    }
+
+    if (!navigator.geolocation) {
+
+        statusBox.textContent =
+
+            "❌ อุปกรณ์ไม่รองรับ GPS";
+
+        return;
+
+    }
+
+    loading = true;
+
+    updateButton();
+
+    statusBox.textContent =
+
+        "📍 กำลังตรวจสอบตำแหน่ง...";
+
+    try {
+
+        const position = await new Promise(
+
+            (resolve, reject) => {
+
+                navigator.geolocation.getCurrentPosition(
+
+                    resolve,
+
+                    reject,
+
+                    {
+
+                        enableHighAccuracy: true,
+
+                        timeout: 15000,
+
+                        maximumAge: 0
+
+                    }
+
+                );
+
+            }
+
+        );
+
+        const {
+
+            latitude,
+
+            longitude,
+
+            accuracy
+
+        } = position.coords;
+
+        statusBox.textContent =
+
+            "💾 กำลังส่งข้อมูลไปยังเซิร์ฟเวอร์...";
+
+        // ส่งเฉพาะ GPS
+        // PHP จะตรวจสอบพนักงานและเวลาเอง
+
+        const { response, data } =
+
+            await requestAPI({
+
+                method: "POST",
+
+                headers: {
+
+                    "Content-Type": "application/json"
+
+                },
+
+                body: JSON.stringify({
+
+                    latitude,
+
+                    longitude,
+
+                    accuracy,
+
+                    csrf_token: csrfToken
+
+                })
+
+            });
+
+        // ลงเวลาแล้ว
+
+        if (
+
+            data.code === "ALREADY" &&
+
+            data.checkin
+
+        ) {
+
+            showCheckin(data.checkin);
+
+            return;
+
+        }
+
+        // บันทึกไม่สำเร็จ
+
+        if (!response.ok || !data.success) {
+
+            let message =
+
+                data.message ||
+
+                "ไม่สามารถลงเวลาได้";
+
+            if (data.code === "OUT_OF_RANGE") {
+
+                message +=
+
+                    "\nระยะห่าง: " +
+
+                    Number(data.distance).toFixed(1) +
+
+                    " เมตร";
+
+            }
+
+            if (data.code === "LOW_ACCURACY") {
+
+                message +=
+
+                    "\nความแม่นยำ GPS: " +
+
+                    Number(data.accuracy).toFixed(1) +
+
+                    " เมตร";
+
+            }
+
+            statusBox.textContent =
+
+                "❌ " + message;
+
+            if (response.status === 403) {
+
+                attendanceReady = false;
+
+                retryBtn.hidden = false;
+
+            }
+
+            return;
+
+        }
+
+        // บันทึกสำเร็จ
+
+        showCheckin(data.checkin);
+
+    } catch (error) {
+
+        if (error.code === 1) {
+
+            statusBox.textContent =
+
+                "❌ กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง";
+
+        } else if (
+
+            error.code === 2 ||
+
+            error.code === 3
+
+        ) {
+
+            statusBox.textContent =
+
+                "❌ ไม่สามารถระบุตำแหน่ง GPS ได้";
+
+        } else {
+
+            statusBox.textContent =
+
+                "❌ ไม่สามารถเชื่อมต่อระบบได้\n" +
+
+                "กรุณาตรวจสอบสถานะก่อนลองอีกครั้ง";
+
+            attendanceReady = false;
+
+            retryBtn.hidden = false;
+
+        }
+
+    } finally {
+
+        loading = false;
+
+        updateButton();
+
+    }
 
 }
 
@@ -872,47 +1287,62 @@ function getDistance(lat1, lon1, lat2, lon2) {
 // เริ่มต้นระบบ
 // ========================================
 
-async function init() {
+button.addEventListener(
 
-    try {
+    "click",
 
-        await syncServerTime();
+    checkIn
 
-        updateClock();
+);
 
-        await checkToday();
+retryBtn.addEventListener(
 
-        setInterval(updateClock, 1000);
+    "click",
 
-        // ซิงค์เวลาใหม่ทุก 60 วินาที
-        setInterval(async () => {
+    refreshStatus
 
-            try {
+);
 
-                await syncServerTime();
+// รีเฟรชสถานะเมื่อกลับมาเปิดหน้าเว็บ
 
-            } catch (error) {
+document.addEventListener(
 
-                console.error(error);
+    "visibilitychange",
 
-            }
+    () => {
 
-        }, 60000);
+        if (!document.hidden) {
 
-    } catch (error) {
+            refreshStatus();
 
-        status.innerText =
-            "❌ ไม่สามารถเชื่อมต่อระบบได้ กรุณารีเฟรชหน้า";
-
-        console.error(error);
+        }
 
     }
 
-}
+);
 
-init();
+// อัปเดตนาฬิกาทุกวินาที
+
+setInterval(updateClock, 1000);
+
+// ซิงค์ข้อมูลกับเซิร์ฟเวอร์ทุก 2 นาที
+
+setInterval(() => {
+
+    if (!document.hidden) {
+
+        refreshStatus();
+
+    }
+
+}, 120000);
+
+// โหลดข้อมูลครั้งแรก
+
+refreshStatus();
 
 </script>
 
 </body>
+
 </html>
