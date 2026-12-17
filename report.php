@@ -469,11 +469,15 @@ if ($error === "") {
 
                 $perDay = $monthlySalary / 30;
 
-                $allowedOffDays = (int) floor(
+                $allowedOffDays = 0;
 
-                    $totalDays / 7
+if ($workDays > 0) {
 
-                );
+    $allowedOffDays = (int) floor(
+        $totalDays / 7
+    );
+
+}
 
                 $deductibleOffDays = max(
 
