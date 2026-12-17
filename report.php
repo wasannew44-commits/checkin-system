@@ -1531,6 +1531,14 @@ th {
 
                     <div>
 
+                        รางวัลภารกิจ (รวมในรายได้ก่อนหัก)<br>
+
+                        <b>+฿<?= money($missionTotal) ?></b>
+
+                    </div>
+
+                    <div>
+
                         รายการหักเพิ่มเติม<br>
 
                         <b>-฿<?= money($deductionTotal) ?></b>
@@ -1737,15 +1745,15 @@ th {
 
             <div class="income-row">
 
-    <span>รางวัลภารกิจ</span>
+                <span>รางวัลภารกิจ</span>
 
-    <b class="green">
+                <b class="green">
 
-        +<?= money($missionTotal) ?>
+                    +<?= money($missionTotal) ?>
 
-    </b>
+                </b>
 
-</div>
+            </div>
 
             <div class="income-row">
 
@@ -1806,116 +1814,63 @@ th {
         </div>
 
 
-    <!-- รายละเอียดรางวัลภารกิจ -->
+        <!-- รายละเอียดรางวัลภารกิจ -->
 
-<div class="card">
+        <div class="card">
 
-    <h3>🎯 รางวัลภารกิจของฉัน</h3>
+            <h3>🎯 รางวัลภารกิจของฉัน</h3>
 
-    <?php if (empty($missionRows)): ?>
+            <?php if (empty($missionRows)): ?>
 
-        <div class="empty">
+                <div class="empty">ไม่มีรางวัลภารกิจในช่วงนี้</div>
 
-            ไม่มีรางวัลภารกิจในช่วงนี้
+            <?php else: ?>
 
-        </div>
+                <div class="table-wrap">
 
-    <?php else: ?>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>วันที่อนุมัติ</th>
+                                <th>ภารกิจ</th>
+                                <th>รางวัลรวม</th>
+                                <th>จำนวนคน</th>
+                                <th>ได้รับ</th>
+                            </tr>
+                        </thead>
+                        <tbody>
 
-        <div class="table-wrap">
+                            <?php foreach ($missionRows as $row): ?>
 
-            <table>
+                                <tr>
+                                    <td><?= e(thaiDate($row["date"])) ?></td>
+                                    <td class="reason"><?= e($row["title"]) ?></td>
+                                    <td><?= money($row["total_reward"]) ?></td>
+                                    <td><?= (int) $row["people_count"] ?></td>
+                                    <td class="green">+<?= money($row["my_reward"]) ?></td>
+                                </tr>
 
-                <thead>
+                            <?php endforeach; ?>
 
-                    <tr>
+                        </tbody>
+                    </table>
 
-                        <th>วันที่อนุมัติ</th>
+                </div>
 
-                        <th>ภารกิจ</th>
+                <div class="total">
+                    <span>รวมรางวัลภารกิจ</span>
+                    <span class="green"><?= money($missionTotal) ?> บาท</span>
+                </div>
 
-                        <th>รางวัลรวม</th>
+            <?php endif; ?>
 
-                        <th>จำนวนคน</th>
-
-                        <th>ได้รับ</th>
-
-                    </tr>
-
-                </thead>
-
-                <tbody>
-
-                    <?php foreach ($missionRows as $row): ?>
-
-                        <tr>
-
-                            <td>
-
-                                <?= e(thaiDate($row["date"])) ?>
-
-                            </td>
-
-                            <td class="reason">
-
-                                <?= e($row["title"]) ?>
-
-                            </td>
-
-                            <td>
-
-                                <?= money($row["total_reward"]) ?>
-
-                            </td>
-
-                            <td>
-
-                                <?= $row["people_count"] ?>
-
-                            </td>
-
-                            <td class="green">
-
-                                +<?= money($row["my_reward"]) ?>
-
-                            </td>
-
-                        </tr>
-
-                    <?php endforeach; ?>
-
-                </tbody>
-
-            </table>
+            <div class="actions">
+                <a href="missions.php" class="btn">ดูภารกิจทั้งหมด</a>
+            </div>
 
         </div>
 
-        <div class="total">
-
-            <span>รวมรางวัลภารกิจ</span>
-
-            <span class="green">
-
-                <?= money($missionTotal) ?> บาท
-
-            </span>
-
-        </div>
-
-    <?php endif; ?>
-
-    <div class="actions">
-
-        <a href="missions.php" class="btn">
-
-            ดูภารกิจทั้งหมด
-
-        </a>
-
-    </div>
-
-</div>    
-    <!-- รายละเอียดรายการหักเงิน -->
+        <!-- รายละเอียดรายการหักเงิน -->
 
         <div class="card">
 
