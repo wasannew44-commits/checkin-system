@@ -478,3 +478,141 @@ function firebaseDelete($path) {
     );
 
 }
+
+// ========================================
+// ดึงเงินรางวัลภารกิจของพนักงาน
+// ========================================
+
+function firebaseMissionRewards(
+    $employeeId,
+    $startDate,
+    $endDate
+) {
+
+    $missions = firebaseGet("missions") ?? [];
+
+    if (!is_array($missions)) {
+
+        throw new RuntimeException(
+
+            "ข้อมูลภารกิจไม่ถูกต้อง"
+
+        );
+
+    }
+
+    $rows = [];
+
+    $totalSatang = 0;
+
+    foreach ($missions as $id => $mission) {
+
+        if (!is_array($mission)) {
+
+            continue;
+
+        }
+
+        // คำนวณเฉพาะภารกิจที่อนุมัติแล้ว
+
+        if (
+
+            ($mission["status"] ?? "") !== "approved"
+
+        ) {
+
+            continue;
+
+        }
+
+        $date = $mission["approved_date"] ?? "";
+
+        if (
+
+            $date < $startDate ||
+
+            $date > $endDate
+
+        ) {
+
+            continue;
+
+        }
+
+        $shares = $mission["shares"] ?? [];
+
+        if (
+
+            !is_array($shares) ||
+
+            !isset($shares[$employeeId])
+
+        ) {
+
+            continue;
+
+        }
+
+        $myRewardSatang = $shares[$employeeId];
+
+        if (
+
+            !is_int($myRewardSatang) ||
+
+            $myRewardSatang < 0
+
+        ) {
+
+            throw new RuntimeException(
+
+                "จำนวนเงินรางวัลภารกิจไม่ถูกต้อง"
+
+            );
+
+        }
+
+        $totalSatang += $myRewardSatang;
+
+        $rows[] = [
+
+            "mission_id" => $id,
+
+            "title" => $mission["title"] ?? "",
+
+            "date" => $date,
+
+            "people_count" => count($shares),
+
+            "total_reward" =>
+
+                ($mission["reward_satang"] ?? 0) / 100,
+
+            "my_reward" =>
+
+                $myRewardSatang / 100
+
+        ];
+
+    }
+
+    usort($rows, function ($a, $b) {
+
+        return strcmp(
+
+            $b["date"],
+
+            $a["date"]
+
+        );
+
+    });
+
+    return [
+
+        "total" => $totalSatang / 100,
+
+        "rows" => $rows
+
+    ];
+
+}
