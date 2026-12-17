@@ -1,129 +1,343 @@
 <?php
 session_start();
 
+date_default_timezone_set("Asia/Bangkok");
+
 $error = null;
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-  $username = trim($_POST["username"] ?? "");
-  $password = $_POST["password"] ?? "";
+    $username = trim($_POST["username"] ?? "");
+    $password = $_POST["password"] ?? "";
 
-  $url = "https://checkin-system-5b6a4-default-rtdb.asia-southeast1.firebasedatabase.app/employees.json";
-  $json = @file_get_contents($url);
+    $url = "https://checkin-system-5b6a4-default-rtdb.asia-southeast1.firebasedatabase.app/employees.json";
 
-  if ($json === false) {
-    $error = "ไม่สามารถเชื่อมต่อฐานข้อมูลได้";
-  } else {
-    $data = json_decode($json, true);
+    $json = @file_get_contents($url);
 
-    if ($data) {
-      $hash = hash("sha256", $password);
+    if ($json === false) {
 
-      foreach ($data as $key => $user) {
-        $dbUsername = $user["username"] ?? "";
-        $dbPassword = $user["password"] ?? "";
+        $error = "ไม่สามารถเชื่อมต่อฐานข้อมูลได้";
 
-        if ($dbUsername === $username && $dbPassword === $hash) {
-          $_SESSION["employee_id"] = $key;
-          $_SESSION["fullname"] = $user["fullname"] ?? "ไม่ระบุชื่อ";
-          $_SESSION["role"] = $user["role"] ?? "user";
+    } else {
 
-          header("Location: index.php");
-          exit;
+        $data = json_decode($json, true);
+        $authenticated = false;
+
+        if (is_array($data)) {
+
+            foreach ($data as $key => $user) {
+
+                $dbUsername = $user["username"] ?? "";
+                $dbPassword = $user["password"] ?? "";
+
+                if ($dbUsername !== $username) {
+                    continue;
+                }
+
+                // รองรับรหัสผ่านเดิมแบบ SHA-256
+                $validPassword = hash_equals(
+                    $dbPassword,
+                    hash("sha256", $password)
+                );
+
+                // รองรับ password_hash ในอนาคต
+                if (!$validPassword && !empty($dbPassword)) {
+                    $validPassword = password_verify(
+                        $password,
+                        $dbPassword
+                    );
+                }
+
+                if ($validPassword) {
+
+                    session_regenerate_id(true);
+
+                    $_SESSION["employee_id"] = $key;
+                    $_SESSION["fullname"] = $user["fullname"] ?? "ไม่ระบุชื่อ";
+                    $_SESSION["role"] = $user["role"] ?? "user";
+
+                    $authenticated = true;
+
+                    // แยกหน้าตามสิทธิ์ผู้ใช้งาน
+                    if ($_SESSION["role"] === "admin") {
+
+                        header("Location: admin.php");
+
+                    } else {
+
+                        // หากยังไม่มี Dashboard ให้ใช้หน้าเดิมก่อน
+                        if (file_exists(__DIR__ . "/employee_dashboard.php")) {
+
+                            header("Location: employee_dashboard.php");
+
+                        } else {
+
+                            header("Location: index.php");
+
+                        }
+
+                    }
+
+                    exit;
+
+                }
+
+            }
+
         }
-      }
+
+        if (!$authenticated) {
+            $error = "ชื่อผู้ใช้งานหรือรหัสผ่านไม่ถูกต้อง";
+        }
+
     }
 
-    $error = "Login ไม่ถูกต้อง";
-  }
 }
 ?>
+
 <!DOCTYPE html>
 <html lang="th">
+
 <head>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>เข้าสู่ระบบ</title>
+
+<title>เข้าสู่ระบบพนักงาน</title>
 
 <style>
-body{
-  margin:0;
-  font-family:system-ui;
-  background:#f3f4f6;
-  display:flex;
-  justify-content:center;
-  align-items:center;
-  height:100vh;
+
+* {
+    box-sizing: border-box;
 }
 
-.login-box{
-  background:white;
-  padding:30px;
-  border-radius:14px;
-  width:90%;
-  max-width:380px;
-  text-align:center;
-  box-shadow:0 8px 20px rgba(0,0,0,0.1);
-  box-sizing:border-box;
+body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    background: #f1f5f9;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
 }
 
-.logo{
-  width:90px;
-  margin-bottom:15px;
+.login-box {
+    background: white;
+    padding: 32px;
+    border-radius: 20px;
+    width: 100%;
+    max-width: 400px;
+    text-align: center;
+    box-shadow: 0 10px 35px rgba(0,0,0,0.08);
 }
 
-input{
-  width:100%;
-  padding:14px;
-  margin-top:10px;
-  border-radius:8px;
-  border:1px solid #ddd;
-  font-size:16px;
-  box-sizing:border-box;
+.logo {
+    width: 100px;
+    margin-bottom: 10px;
 }
 
-button{
-  width:100%;
-  margin-top:15px;
-  padding:14px;
-  background:#2563eb;
-  border:none;
-  border-radius:8px;
-  color:white;
-  font-size:16px;
-  cursor:pointer;
+h2 {
+    margin: 10px 0 5px;
+    color: #0f172a;
+    font-size: 24px;
 }
 
-button:hover{
-  background:#1d4ed8;
+.subtitle {
+    color: #64748b;
+    font-size: 14px;
+    margin-bottom: 25px;
 }
 
-.error{
-  color:red;
-  margin-top:10px;
+.form-group {
+    text-align: left;
+    margin-bottom: 18px;
 }
+
+label {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    color: #334155;
+    margin-bottom: 8px;
+}
+
+input {
+    width: 100%;
+    padding: 14px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    font-size: 16px;
+    outline: none;
+    background: #f8fafc;
+}
+
+input:focus {
+    border-color: #2563eb;
+    background: white;
+}
+
+.password-box {
+    position: relative;
+}
+
+.password-box input {
+    padding-right: 65px;
+}
+
+.toggle-password {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: none;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    font-size: 13px;
+    padding: 6px;
+}
+
+.login-btn {
+    width: 100%;
+    padding: 15px;
+    margin-top: 5px;
+    background: #2563eb;
+    border: none;
+    border-radius: 10px;
+    color: white;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.login-btn:hover {
+    background: #1d4ed8;
+}
+
+.login-btn:active {
+    transform: scale(0.98);
+}
+
+.error {
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 20px;
+    font-size: 14px;
+}
+
+.footer {
+    margin-top: 25px;
+    font-size: 12px;
+    color: #94a3b8;
+}
+
 </style>
+
 </head>
 
 <body>
 
 <div class="login-box">
 
-  <img src="logo.png" class="logo" alt="logo">
+    <img src="logo.png" class="logo" alt="Logo">
 
-  <h2>เข้าสู่ระบบ</h2>
+    <h2>เข้าสู่ระบบพนักงาน</h2>
 
-  <?php if ($error): ?>
-    <div class="error"><?= htmlspecialchars($error) ?></div>
-  <?php endif; ?>
+    <div class="subtitle">
+        Employee Management System
+    </div>
 
-  <form method="post">
-    <input name="username" placeholder="Username" required>
-    <input name="password" type="password" placeholder="Password" required>
-    <button type="submit">เข้าสู่ระบบ</button>
-  </form>
+    <?php if ($error): ?>
+
+        <div class="error">
+            <?= htmlspecialchars($error, ENT_QUOTES, "UTF-8") ?>
+        </div>
+
+    <?php endif; ?>
+
+    <form method="post">
+
+        <div class="form-group">
+
+            <label for="username">ชื่อผู้ใช้งาน</label>
+
+            <input
+                id="username"
+                name="username"
+                placeholder="กรอกชื่อผู้ใช้งาน"
+                autocomplete="username"
+                required
+            >
+
+        </div>
+
+        <div class="form-group">
+
+            <label for="password">รหัสผ่าน</label>
+
+            <div class="password-box">
+
+                <input
+                    id="password"
+                    name="password"
+                    type="password"
+                    placeholder="กรอกรหัสผ่าน"
+                    autocomplete="current-password"
+                    required
+                >
+
+                <button
+                    type="button"
+                    id="togglePassword"
+                    class="toggle-password"
+                    onclick="showPassword()"
+                >
+                    แสดง
+                </button>
+
+            </div>
+
+        </div>
+
+        <button type="submit" class="login-btn">
+            เข้าสู่ระบบ
+        </button>
+
+    </form>
+
+    <div class="footer">
+        Employee Management System
+    </div>
 
 </div>
+
+<script>
+
+function showPassword() {
+
+    const password = document.getElementById("password");
+    const button = document.getElementById("togglePassword");
+
+    if (password.type === "password") {
+
+        password.type = "text";
+        button.innerText = "ซ่อน";
+
+    } else {
+
+        password.type = "password";
+        button.innerText = "แสดง";
+
+    }
+
+}
+
+</script>
 
 </body>
 </html>
